@@ -1,0 +1,2421 @@
+-- LOC KAITUN V5 - lo trinh 25 buoc theo yeu cau, farm/shop/inventory
+-- ===== CÀI ĐẶT (không có menu, muốn đổi thì sửa ở đây) =====
+local CONFIG = {
+    TocDoBay = 80,      -- tốc độ bay
+    LevelMax = 3000,    -- cấp tối đa, sửa nếu game đã tăng
+    GioRandom = 2,      -- random trái sau mấy tiếng (1-24)
+    RandomTrai = true,  -- chỉ random khi dư tiền
+    MuaShop = true,     -- chỉ mua đồ shop khi dư tiền
+    HienMenu = false,   -- true nếu muốn có lại menu nút bấm
+}
+if not game:IsLoaded() then game.Loaded:Wait() end
+local Library = (function()
+    local UIS = game:GetService("UserInputService")
+    local lib = {}
+    local pg = game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui")
+    local old = pg:FindFirstChild("LocHeHeUI")
+    if old then old:Destroy() end
+
+    local function new(class, parent, props)
+        local o = Instance.new(class)
+        for k, v in pairs(props or {}) do o[k] = v end
+        o.Parent = parent
+        return o
+    end
+    local bg, dark, white = Color3.fromRGB(10, 14, 30), Color3.fromRGB(24, 28, 46), Color3.new(1, 1, 1)
+    local gold = Color3.fromRGB(196, 160, 82)
+    local CAT = "rbxthumb://type=Asset&id=117737084365428&w=150&h=150"
+    local rows = {} -- dùng cho ô tìm kiếm
+    local function round(o, r) new("UICorner", o, {CornerRadius = UDim.new(0, r or 6)}) return o end
+    local gui = new("ScreenGui", pg, {Name = "LocHeHeUI", ResetOnSpawn = false, DisplayOrder = 999})
+
+    local function text(class, parent, str, props)
+        local o = new(class, parent, {Text = tostring(str or ""), TextColor3 = white, BackgroundColor3 = dark,
+            Font = Enum.Font.GothamMedium, TextSize = 13, TextWrapped = true, BorderSizePixel = 0,
+            Size = UDim2.new(1, -4, 0, 28), AutomaticSize = Enum.AutomaticSize.Y})
+        for k, v in pairs(props or {}) do o[k] = v end
+        round(o)
+        return o
+    end
+    local function list(parent)
+        new("UIListLayout", parent, {Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder})
+    end
+    local order = 0
+    local function nextOrder() order += 1 return order end
+    local function run(cb, v) if cb then task.spawn(cb, v) end end
+
+    local function groupbox(page, name)
+        local box = new("Frame", page, {Size = UDim2.new(1, -6, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
+            BackgroundTransparency = 1, LayoutOrder = nextOrder()})
+        list(box)
+        if name and name ~= " " then
+            local h = text("TextLabel", box, name, {BackgroundTransparency = 1, Font = Enum.Font.GothamBold, LayoutOrder = nextOrder()})
+            new("Frame", box, {Size = UDim2.new(1, -4, 0, 2), BackgroundColor3 = gold, BorderSizePixel = 0, LayoutOrder = nextOrder()})
+        end
+        local g = {}
+        local function row(title)
+            local f = round(new("Frame", box, {Size = UDim2.new(1, -4, 0, 40), BackgroundColor3 = dark, BorderSizePixel = 0, LayoutOrder = nextOrder()}))
+            local l = text("TextLabel", f, title, {Size = UDim2.new(1, -92, 1, 0), Position = UDim2.fromOffset(10, 0),
+                AutomaticSize = Enum.AutomaticSize.None, BackgroundTransparency = 1, TextXAlignment = Enum.TextXAlignment.Left})
+            local b = text("TextButton", f, "Click", {Size = UDim2.fromOffset(72, 28), Position = UDim2.new(1, -78, 0.5, -14),
+                AutomaticSize = Enum.AutomaticSize.None, BackgroundColor3 = gold, TextColor3 = bg, Font = Enum.Font.GothamBold})
+            table.insert(rows, {f, string.lower(tostring(title))})
+            return b, l
+        end
+
+        function g:AddLabel(str)
+            local l = text("TextLabel", box, str, {LayoutOrder = nextOrder()})
+            return {SetText = function(_, t) l.Text = tostring(t) end}
+        end
+        function g:AddButton(s, cb)
+            local title = type(s) == "table" and (s.Title or s.Text) or s
+            local fn = type(s) == "table" and (s.Callback or s.Func) or cb
+            row(title).MouseButton1Click:Connect(function() run(fn) end)
+            return {}
+        end
+        function g:AddToggle(id, s)
+            local state = s.Default == true
+            local b = row(s.Title or id)
+            local function draw()
+                b.Text = state and "BẬT" or "TẮT"
+                b.BackgroundColor3 = state and gold or Color3.fromRGB(70, 74, 92)
+                b.TextColor3 = state and bg or white
+            end
+            local function set(v) state = v == true draw() run(s.Callback, state) end
+            draw()
+            b.MouseButton1Click:Connect(function() set(not state) end)
+            if state then task.defer(set, true) end
+            return {SetValue = set, SetStage = set, GetValue = function() return state end}
+        end
+        function g:AddDropdown(id, s)
+            local values, multi = s.Values or {}, s.Multi
+            local value = s.Default
+            if type(value) == "number" then value = values[value] end
+            local chosen = {}
+            local b, label = row(s.Title or id)
+            b.Text = "Chọn ▼"
+            local holder = new("Frame", box, {Size = UDim2.new(1, -4, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
+                BackgroundTransparency = 1, Visible = false, LayoutOrder = nextOrder()})
+            list(holder)
+            local function draw()
+                local shown = value
+                if multi then
+                    local t = {}
+                    for k, on in pairs(chosen) do if on then table.insert(t, tostring(k)) end end
+                    shown = table.concat(t, ", ")
+                end
+                label.Text = (s.Title or id) .. ": " .. tostring(shown or "...")
+            end
+            local function set(v)
+                if multi then chosen = type(v) == "table" and v or {} else value = v end
+                draw() run(s.Callback, v)
+            end
+            local function fill()
+                for _, c in ipairs(holder:GetChildren()) do if c:IsA("TextButton") then c:Destroy() end end
+                for i, v in ipairs(values) do
+                    text("TextButton", holder, (multi and chosen[v] and "✓ " or "") .. tostring(v), {LayoutOrder = i})
+                        .MouseButton1Click:Connect(function()
+                            if multi then chosen[v] = not chosen[v] set(chosen) fill()
+                            else holder.Visible = false set(v) end
+                        end)
+                end
+            end
+            b.MouseButton1Click:Connect(function() holder.Visible = not holder.Visible if holder.Visible then fill() end end)
+            draw()
+            if value ~= nil and not multi then task.defer(run, s.Callback, value) end
+            return {SetValue = set, GetValue = function() if multi then return chosen end return value end,
+                GetNewList = function(_, l) values = l or {} if holder.Visible then fill() end end}
+        end
+        function g:AddInput(id, s)
+            text("TextLabel", box, s.Title or id, {LayoutOrder = nextOrder()})
+            local t = text("TextBox", box, s.Default, {PlaceholderText = s.Placeholder or "", ClearTextOnFocus = false, LayoutOrder = nextOrder()})
+            t.FocusLost:Connect(function() run(s.Callback, t.Text) end)
+            return {SetValue = function(v) t.Text = tostring(v) run(s.Callback, t.Text) end, GetValue = function() return t.Text end}
+        end
+        function g:AddSlider(s)
+            local min, max = s.Min or 0, s.Max or 100
+            local value = s.Default or min
+            local label = text("TextLabel", box, "", {LayoutOrder = nextOrder()})
+            local track = text("TextButton", box, "", {Size = UDim2.new(1, -4, 0, 20), AutomaticSize = Enum.AutomaticSize.None,
+                AutoButtonColor = false, LayoutOrder = nextOrder()})
+            local bar = round(new("Frame", track, {BackgroundColor3 = gold, BorderSizePixel = 0}))
+            local function draw()
+                label.Text = (s.Title or "Slider") .. ": " .. tostring(value)
+                bar.Size = UDim2.new((value - min) / math.max(max - min, 1), 0, 1, 0)
+            end
+            local function set(v)
+                value = math.clamp(tonumber(v) or value, min, max)
+                draw()
+                run(s.Callback, value)
+            end
+            local sliding
+            local function slide(i)
+                set(math.floor(min + (max - min) * math.clamp((i.Position.X - track.AbsolutePosition.X) / math.max(track.AbsoluteSize.X, 1), 0, 1) + 0.5))
+            end
+            local function isPointer(i) return i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch end
+            local scroll = track:FindFirstAncestorWhichIsA("ScrollingFrame")
+            track.InputBegan:Connect(function(i)
+                if isPointer(i) then
+                    sliding = i
+                    if scroll then scroll.ScrollingEnabled = false end
+                    slide(i)
+                end
+            end)
+            UIS.InputChanged:Connect(function(i)
+                if sliding and (i == sliding or i.UserInputType == Enum.UserInputType.MouseMovement) then slide(i) end
+            end)
+            UIS.InputEnded:Connect(function(i)
+                if sliding and isPointer(i) then
+                    sliding = nil
+                    if scroll then scroll.ScrollingEnabled = true end
+                end
+            end)
+            draw()
+            task.defer(run, s.Callback, value)
+            return {SetValue = set, GetValue = function() return value end}
+        end
+        return g
+    end
+
+    function lib:CreateWindow(cfg)
+        local open = round(new("ImageButton", gui, {Image = CAT, Size = UDim2.fromOffset(52, 52), Position = UDim2.new(0, 10, 0.2, 0),
+            BackgroundColor3 = bg, BorderSizePixel = 0}), 26)
+        local main = round(new("Frame", gui, {AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
+            Size = UDim2.new(0.68, 0, 0.82, 0), BackgroundColor3 = bg, BackgroundTransparency = 0.08, BorderSizePixel = 0}), 8)
+        local press, from, moved, start
+        open.InputBegan:Connect(function(i)
+            if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+                press, from, moved, start = i, open.Position, false, i.Position
+            end
+        end)
+        UIS.InputChanged:Connect(function(i)
+            if press and (i == press or i.UserInputType == Enum.UserInputType.MouseMovement) then
+                local d = i.Position - start
+                if moved or math.abs(d.X) + math.abs(d.Y) > 8 then
+                    moved = true
+                    open.Position = UDim2.new(from.X.Scale, from.X.Offset + d.X, from.Y.Scale, from.Y.Offset + d.Y)
+                end
+            end
+        end)
+        UIS.InputEnded:Connect(function(i)
+            if press and (i == press or i.UserInputType == Enum.UserInputType.MouseButton1) then
+                if not moved then main.Visible = not main.Visible end
+                press = nil
+            end
+        end)
+        local head = text("TextLabel", main, cfg.Title .. "  " .. (cfg.Desc or ""), {Size = UDim2.new(1, 0, 0, 36),
+            AutomaticSize = Enum.AutomaticSize.None, BackgroundTransparency = 1, TextColor3 = gold, Font = Enum.Font.GothamBold, Active = true})
+        round(new("ImageLabel", head, {Image = CAT, Size = UDim2.fromOffset(30, 30), Position = UDim2.fromOffset(6, 3), BackgroundTransparency = 1}), 15)
+        local dragFrom, startPos
+        head.InputBegan:Connect(function(i)
+            if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+                dragFrom, startPos = i.Position, main.Position
+                i.Changed:Connect(function() if i.UserInputState == Enum.UserInputState.End then dragFrom = nil end end)
+            end
+        end)
+        UIS.InputChanged:Connect(function(i)
+            if dragFrom and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
+                local d = i.Position - dragFrom
+                main.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
+            end
+        end)
+        local function scroller(pos, size)
+            local f = new("ScrollingFrame", main, {Position = pos, Size = size, BackgroundTransparency = 1, BorderSizePixel = 0,
+                CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, ScrollBarThickness = 4,
+                ScrollingDirection = Enum.ScrollingDirection.Y})
+            list(f)
+            return f
+        end
+        local search = text("TextBox", main, "", {PlaceholderText = "Tìm chức năng...", ClearTextOnFocus = false,
+            Position = UDim2.fromOffset(6, 40), Size = UDim2.new(0.3, -10, 0, 28), AutomaticSize = Enum.AutomaticSize.None})
+        local tabs = scroller(UDim2.fromOffset(6, 72), UDim2.new(0.3, -10, 1, -78))
+        local title = text("TextLabel", main, "", {Position = UDim2.new(0.3, 4, 0, 40), Size = UDim2.new(0.7, -10, 0, 28),
+            AutomaticSize = Enum.AutomaticSize.None, BackgroundTransparency = 1, TextSize = 16, Font = Enum.Font.GothamBold,
+            TextXAlignment = Enum.TextXAlignment.Left})
+        search:GetPropertyChangedSignal("Text"):Connect(function()
+            local q = string.lower(search.Text)
+            for _, r in ipairs(rows) do r[1].Visible = string.find(r[2], q, 1, true) ~= nil end
+        end)
+        local pages = {}
+        local window = {}
+        function window:AddTab(name)
+            local page = scroller(UDim2.new(0.3, 4, 0, 72), UDim2.new(0.7, -10, 1, -78))
+            local b = text("TextButton", tabs, name, {LayoutOrder = nextOrder(), BackgroundTransparency = 1,
+                TextXAlignment = Enum.TextXAlignment.Left})
+            new("UIPadding", b, {PaddingLeft = UDim.new(0, 10)})
+            local mark = new("Frame", b, {Position = UDim2.fromOffset(-8, 4), Size = UDim2.new(0, 3, 1, -8), BackgroundColor3 = gold, BorderSizePixel = 0})
+            local tab = {page = page, mark = mark}
+            table.insert(pages, tab)
+            local function show()
+                for _, t in ipairs(pages) do t.page.Visible = t == tab t.mark.Visible = t == tab end
+                title.Text = name
+            end
+            page.Visible, mark.Visible = false, false
+            if #pages == 1 then show() end
+            b.MouseButton1Click:Connect(show)
+            return {AddLeftGroupbox = function(_, n) return groupbox(page, n) end,
+                    AddRightGroupbox = function(_, n) return groupbox(page, n) end}
+        end
+        return window
+    end
+
+    function lib:Notify(n)
+        pcall(function()
+            game:GetService("StarterGui"):SetCore("SendNotification",
+                {Title = n.Title or "", Text = n.Description or n.Content or "", Duration = n.Duration or 4})
+        end)
+    end
+    return lib
+end)()
+
+local Players, RS = game:GetService("Players"), game:GetService("ReplicatedStorage")
+local plr = Players.LocalPlayer
+local CommF = RS:WaitForChild("Remotes"):WaitForChild("CommF_")
+local id = game.PlaceId
+local World2 = id == 4442272183 or id == 79091703265657
+local World3 = id == 7449423635 or id == 100117331123089
+local F = {} -- chức năng đang bật
+_G.SelectWeapon = _G.SelectWeapon or "Melee"
+
+local function call(...) return CommF:InvokeServer(...) end
+local function note(text)
+    pcall(function() game:GetService("StarterGui"):SetCore("SendNotification", {Title = "Lộc Hub", Text = text, Duration = 6}) end)
+end
+local told = {}
+local function once(text) if not told[text] then told[text] = true note(text) end end
+local function hrp() return plr.Character and plr.Character:FindFirstChild("HumanoidRootPart") end
+local function alive(m) local h = m:FindFirstChildOfClass("Humanoid") return h and h.Health > 0 and m:FindFirstChild("HumanoidRootPart") ~= nil end
+local function clean(n) return (tostring(n):lower():gsub("%s*%[.-%]", ""):gsub("^%s+", ""):gsub("%s+$", "")) end
+local function has(name) return plr.Backpack:FindFirstChild(name) or (plr.Character and plr.Character:FindFirstChild(name)) end
+local function running()
+    for _, k in ipairs({"Going", "Level", "Katakuri", "Dark", "Indra", "Elite", "CDK", "Tushita", "Raid", "Law", "Chest"}) do
+        if F[k] then return true end
+    end
+    return false
+end
+
+-- ===== di chuyển =====
+local function wet(p) return p.Y < 2 and p.Y > -500 end
+local function dry(p, minY) if p.Y > -500 and p.Y < minY then return Vector3.new(p.X, minY, p.Z) end return p end
+local function flyTo(cf, exact) -- luôn bay, không dịch chuyển; exact: tới đúng điểm (rương)
+    local root = hrp()
+    if not root then return false end
+    if not exact then cf = cf + (dry(cf.Position, 5) - cf.Position) end
+    local dist = (cf.Position - root.Position).Magnitude
+    if dist < 3 then root.CFrame = cf return true end
+    -- đi từng khung hình, đọc tốc độ liên tục nên kéo thanh là đổi ngay khi đang bay
+    local rot = cf - cf.Position
+    while running() and hrp() == root do
+        local dt = game:GetService("RunService").Heartbeat:Wait()
+        local left = cf.Position - root.Position
+        local step = (_G.FlySpeed or 80) * math.min(dt, 0.1)
+        if left.Magnitude <= step then root.CFrame = cf break end
+        root.CFrame = CFrame.new(root.Position + left.Unit * step) * rot
+        root.AssemblyLinearVelocity = Vector3.new()
+    end
+    return running() and hrp() == root
+end
+game:GetService("RunService").Stepped:Connect(function() -- xuyên vật cản khi đang bay, tránh giật
+    if running() and plr.Character then
+        for _, p in ipairs(plr.Character:GetDescendants()) do
+            if p:IsA("BasePart") then p.CanCollide = false end
+        end
+    end
+end)
+task.spawn(function() -- giữ lơ lửng, không rơi xuống nước
+    while task.wait(0.1) do
+        pcall(function()
+            local root = hrp()
+            if not root then return end
+            local hold = root:FindFirstChild("LocHold")
+            if running() then
+                if root.Position.Y > -500 and root.Position.Y < (F.Chest and -3 or 2) then root.CFrame = root.CFrame + Vector3.new(0, 30 - root.Position.Y, 0) end
+                if not hold then
+                    hold = Instance.new("BodyVelocity")
+                    hold.Name, hold.MaxForce, hold.Velocity = "LocHold", Vector3.new(1e9, 1e9, 1e9), Vector3.new()
+                    hold.Parent = root
+                end
+            elseif hold then hold:Destroy() end
+        end)
+    end
+end)
+
+-- ===== ra đòn (giữ nguyên cách đánh trái, võ, kiếm, súng) =====
+function AutoHaki()
+    local l_Character_0 = game:GetService("Players").LocalPlayer.Character
+    if l_Character_0 and not l_Character_0:FindFirstChild("HasBuso") then
+        local l_CommF__0 = game:GetService("ReplicatedStorage").Remotes.CommF_
+        if l_CommF__0 then
+            l_CommF__0:InvokeServer("Buso")
+        end
+    end
+end
+local function AttackNoCoolDown()
+	local vu198 = game:GetService("Players").LocalPlayer
+	-- upvalues: (ref) vu198
+    local vu199 = vu198.Character
+    if not vu199 then
+        return
+    end
+    local v200, v201, v202 = ipairs(vu199:GetChildren())
+    local v203 = nil
+    while true do
+        local vu204
+        v202, vu204 = v200(v201, v202)
+        if v202 == nil then
+            vu204 = v203
+            break
+        end
+        if vu204:IsA("Tool") then
+            break
+        end
+    end
+    if vu204 then
+        local function vu207(p205)
+            local v206 = p205 and p205:FindFirstChild("Humanoid")
+            if v206 then
+                v206 = p205.Humanoid.Health > 0
+            end
+            return v206
+        end
+        local function v217(p208)
+			-- upvalues: (ref) vu199, (ref) vu207
+            local v209 = game:GetService("Workspace").Enemies:GetChildren()
+            local v210 = vu199:GetPivot().Position
+            local v211, v212, v213 = ipairs(v209)
+            local v214 = {}
+            while true do
+                local v215
+                v213, v215 = v211(v212, v213)
+                if v213 == nil then
+                    break
+                end
+                local v216 = v215:FindFirstChild("HumanoidRootPart")
+                if v216 and (vu207(v215) and ((v216.Position - v210) * Vector3.new(1, 0, 1)).Magnitude <= p208) then
+                    table.insert(v214, v215)
+                end
+            end
+            return v214
+        end
+        if vu204:FindFirstChild("LeftClickRemote") then
+            local v218 = v217(_G.AttackRange or 150)
+            local v219, v220, v221 = ipairs(v218)
+            local vu222 = 1
+            while true do
+                local v223
+                v221, v223 = v219(v220, v221)
+                if v221 == nil then
+                    break
+                end
+                local vu224 = (v223.HumanoidRootPart.Position - vu199:GetPivot().Position).Unit
+                pcall(function()
+					-- upvalues: (ref) vu204, (ref) vu224, (ref) vu222
+                    vu204.LeftClickRemote:FireServer(vu224, vu222)
+                end)
+                local v225 = vu222 + 1
+                vu222 = v225 > 1000000000 and 1 or v225
+            end
+        end
+        do
+            local v226 = game:GetService("Workspace").Enemies:GetChildren()
+            local v227 = vu199:GetPivot().Position
+            local v228, v229, v230 = ipairs(v226)
+            local v231 = vu207
+            local vu232 = {}
+            local vu233 = nil
+            while true do
+                local v234, v235 = v228(v229, v230)
+                if v234 == nil then
+                    break
+                end
+                v230 = v234
+                if not v235:GetAttribute("IsBoat") and v231(v235) then
+                    local v236 = v235:FindFirstChild("Head")
+                    if v236 and ((v227 - v236.Position) * Vector3.new(1, 0, 1)).Magnitude <= (_G.AttackRange or 150) then
+                        table.insert(vu232, {
+                            v235,
+                            v236
+                        })
+                        vu233 = v236
+                    end
+                end
+            end
+            if not vu233 then
+                return
+            end
+            pcall(function()
+				-- upvalues: (ref) vu232, (ref) vu233
+                local v237 = game:GetService("ReplicatedStorage")
+                local v238 = v237:WaitForChild("Modules"):WaitForChild("Net"):WaitForChild("RE/RegisterAttack")
+                local v239 = v237:WaitForChild("Modules"):WaitForChild("Net"):WaitForChild("RE/RegisterHit")
+                if # vu232 <= 0 then
+                    task.wait(1e-9)
+                else
+                    v238:FireServer(1e-9)
+                    v239:FireServer(vu233, vu232)
+                end
+            end)
+        end
+    end
+end
+local function toolType() local t = plr.Character and plr.Character:FindFirstChildOfClass("Tool") return t and t.ToolTip end
+local function height()
+    if toolType() == "Melee" or toolType() == "Blox Fruit" then return _G.MeleeHeight or 10 end
+    return _G.FarmHeight or 10
+end
+local function equip()
+    local c, want = plr.Character, _G.SelectWeapon
+    if want == "Fruit" then want = "Blox Fruit" end
+    local held = c:FindFirstChildOfClass("Tool")
+    if held and held.ToolTip == want then return end
+    for _, t in ipairs(plr.Backpack:GetChildren()) do
+        if t:IsA("Tool") and t.ToolTip == want then c.Humanoid:EquipTool(t) return end
+    end
+end
+local lastClick = 0
+local function click(target) -- chỉ dùng cho súng
+    if os.clock() - lastClick < 0.2 then return end
+    lastClick = os.clock()
+    local cam = workspace.CurrentCamera
+    cam.CFrame = CFrame.lookAt(cam.CFrame.Position, target)
+    local c, vim = cam.ViewportSize / 2, game:GetService("VirtualInputManager")
+    vim:SendMouseButtonEvent(c.X, c.Y, 0, true, game, 0)
+    task.wait()
+    vim:SendMouseButtonEvent(c.X, c.Y, 0, false, game, 0)
+end
+-- Không gọi remote TAP tự đoán: remote này không tồn tại ổn định giữa các bản game.
+-- Khi dùng trái, fight() kích hoạt Tool:Activate() như các vũ khí khác.
+local function fruitTap() end
+
+-- tính mặt đất theo vị trí gốc; không dùng kích thước phóng to của hitbox
+local function onGround(m, basePosition)
+    local r, h = m.HumanoidRootPart, m.Humanoid
+    local size = m:GetAttribute("LocSize") or r.Size
+    local stand = h.RigType == Enum.HumanoidRigType.R15 and (h.HipHeight + size.Y / 2) or size.Y * 1.5
+    local base = basePosition or r.Position
+    local params = RaycastParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    params.FilterDescendantsInstances = {workspace:FindFirstChild("Enemies"), workspace:FindFirstChild("Characters"), plr.Character}
+    params.RespectCanCollide = true
+    local hit = workspace:Raycast(base + Vector3.new(0, 80, 0), Vector3.new(0, -500, 0), params)
+    if not hit then return dry(base, 8) end
+    return Vector3.new(base.X, hit.Position.Y + stand, base.Z)
+end
+local function freeze(m, point)
+    local r, h = m:FindFirstChild("HumanoidRootPart"), m:FindFirstChildOfClass("Humanoid")
+    if not r or not h then return end
+    if not m:GetAttribute("LocHome") then m:SetAttribute("LocHome", r.Position) end
+    if not m:GetAttribute("LocSize") then m:SetAttribute("LocSize", r.Size) end
+    if m:GetAttribute("LocCanCollide") == nil then m:SetAttribute("LocCanCollide", r.CanCollide) end
+    if m:GetAttribute("LocWalkSpeed") == nil then m:SetAttribute("LocWalkSpeed", h.WalkSpeed) end
+    if m:GetAttribute("LocJumpPower") == nil then m:SetAttribute("LocJumpPower", h.JumpPower) end
+    local stay = r:FindFirstChild("LocStay")
+    if not stay then
+        stay = Instance.new("BodyPosition")
+        stay.Name = "LocStay"
+        stay.MaxForce = Vector3.new(90000, 90000, 90000)
+        stay.P, stay.D = 6500, 900
+        stay.Position = point
+        stay.Parent = r
+    else
+        stay.Position = point
+    end
+    -- không phóng to HumanoidRootPart: hitbox 60x60 gây va chạm/giật và lệch đồng bộ
+    r.CanCollide = false
+    h.WalkSpeed, h.JumpPower = 0, 0
+end
+-- thả quái để AI của game tiếp tục điều khiển, không kéo giật về điểm sinh
+local function release(list)
+    for m in pairs(list) do
+        pcall(function()
+            local r, h = m:FindFirstChild("HumanoidRootPart"), m:FindFirstChildOfClass("Humanoid")
+            if not r or not h then return end
+            local stay = r:FindFirstChild("LocStay")
+            if not stay and m:GetAttribute("LocSize") == nil then return end
+            if stay then stay:Destroy() end
+            r.Size = m:GetAttribute("LocSize") or r.Size
+            r.CanCollide = m:GetAttribute("LocCanCollide") ~= false
+            h.WalkSpeed = m:GetAttribute("LocWalkSpeed") or 16
+            h.JumpPower = m:GetAttribute("LocJumpPower") or 50
+        end)
+    end
+end
+local reported = {}
+-- khu của từng loại quái lấy từ điểm sinh của game
+local function zoneOf(mob)
+    local origin = workspace:FindFirstChild("_WorldOrigin")
+    local spawns = origin and origin:FindFirstChild("EnemySpawns")
+    local at = mob:GetAttribute("LocHome") or mob.HumanoidRootPart.Position
+    local best, dist = nil, 400 -- xa hơn mức này thì không coi là khu của nó
+    for _, p in ipairs(spawns and spawns:GetChildren() or {}) do
+        if p:IsA("BasePart") and clean(p.Name) == clean(mob.Name) and (p.Position - at).Magnitude < dist then
+            best, dist = p.Position, (p.Position - at).Magnitude
+        end
+    end
+    return best or at
+end
+-- quái mà máy mình không điều khiển được thì kéo cũng chỉ là ảo
+local function owned(m)
+    -- Không tự nhận quyền điều khiển nếu executor không cung cấp API kiểm tra.
+    -- Khi không xác minh được, chỉ bám theo quái thay vì kéo client-side gây giật/ảo sát thương.
+    if type(isnetworkowner) ~= "function" then return false end
+    local ok, mine = pcall(isnetworkowner, m.HumanoidRootPart)
+    return ok and mine == true
+end
+local tagged, kills = {}, 0 -- đếm quái đã hạ, dùng khi không đọc được bảng nhiệm vụ
+local retryMobAt = setmetatable({}, {__mode = "k"}) -- tránh bám một mục tiêu lỗi liên tục
+local function countKills()
+    for m in pairs(tagged) do
+        local h = m:FindFirstChildOfClass("Humanoid")
+        if not m.Parent or not h or h.Health <= 0 then tagged[m] = nil kills += 1 end
+    end
+end
+-- flag: tắt nút là dừng ngay; stop: điều kiện dừng thêm
+local function fight(mob, flag, gather, stop)
+    local home = gather and mob:GetAttribute("LocHome")
+    local zone = gather and zoneOf(mob)
+    local point = gather and onGround(mob, home or mob.HumanoidRootPart.Position) or dry(mob.HumanoidRootPart.Position, 8)
+    if not flyTo(CFrame.new(point + Vector3.new(0, height(), 0))) then return end
+    local lastHp, lastHit, lastGroundUpdate = mob.Humanoid.Health, os.clock(), 0
+    while F[flag] and hrp() and mob.Parent and alive(mob) and not (stop and stop()) do
+        local root = hrp()
+        if gather then
+            if type(sethiddenproperty) == "function" then
+                pcall(sethiddenproperty, plr, "SimulationRadius", math.huge)
+            end
+            -- cập nhật mặt đất định kỳ để theo địa hình, không khóa quái ở một độ cao cố định
+            if os.clock() - lastGroundUpdate >= 1.25 then
+                local base = mob:GetAttribute("LocHome") or mob.HumanoidRootPart.Position
+                point = onGround(mob, base)
+                lastGroundUpdate = os.clock()
+            end
+            if owned(mob) then
+                freeze(mob, point)
+            else
+                point = onGround(mob, mob.HumanoidRootPart.Position)
+            end
+            tagged[mob] = true
+            for _, m in ipairs(workspace.Enemies:GetChildren()) do
+                if m ~= mob and clean(m.Name) == clean(mob.Name) and alive(m) and owned(m)
+                    and ((m:GetAttribute("LocHome") or m.HumanoidRootPart.Position) - zone).Magnitude <= 250
+                    and (m.HumanoidRootPart.Position - point).Magnitude <= 300 then
+                    freeze(m, onGround(m, m:GetAttribute("LocHome") or m.HumanoidRootPart.Position))
+                    tagged[m] = true
+                end
+            end
+        else
+            point = mob.HumanoidRootPart.Position
+        end
+        local goal = point + Vector3.new(0, height(), 0)
+        if (goal - root.Position).Magnitude > 8 then
+            if not flyTo(CFrame.new(goal)) then break end
+        elseif (goal - root.Position).Magnitude > 2.5 then
+            root.CFrame = CFrame.new(goal)
+        end
+        root.AssemblyLinearVelocity = Vector3.new()
+        pcall(equip)
+        pcall(AutoHaki)
+        pcall(AttackNoCoolDown)
+        pcall(fruitTap, mob.HumanoidRootPart.Position)
+        local hpNow = mob.Humanoid.Health
+        if hpNow < lastHp - 0.01 then
+            lastHp, lastHit = hpNow, os.clock()
+        elseif hpNow > lastHp then
+            lastHp, lastHit = hpNow, os.clock()
+        end
+        -- không kết luận sai rằng quái lệch vị trí; chỉ báo chưa xác nhận được sát thương
+        if gather and os.clock() - lastHit > 9 then
+            retryMobAt[mob] = os.clock() + 8
+            note("Chưa xác nhận sát thương; tạm đổi mục tiêu")
+            release(tagged)
+            tagged = {}
+            task.wait(0.5)
+            break
+        end
+        pcall(function()
+            local c = plr.Character
+            local tool = c and c:FindFirstChildOfClass("Tool")
+            if tool then tool:Activate() end
+        end)
+        if toolType() == "Gun" then pcall(click, point) end
+        task.wait(0.16)
+        countKills()
+    end
+    countKills()
+    return point
+end
+
+-- tìm quái/boss theo tên: đang hiện, đang chờ tải, rồi điểm sinh
+local function find(names)
+    local root = hrp()
+    if not root then return end
+    local want = {}
+    for _, n in ipairs(names) do want[clean(n)] = true end
+    local function nearest(folder, getPos)
+        local best, dist = nil, math.huge
+        for _, m in ipairs(folder and folder:GetChildren() or {}) do
+            if want[clean(m.Name)] and not (retryMobAt[m] and retryMobAt[m] > os.clock()) then
+                local p = getPos(m)
+                if p and not wet(p) and (p - root.Position).Magnitude < dist then best, dist = m, (p - root.Position).Magnitude end
+            end
+        end
+        return best
+    end
+    local function live(m) return alive(m) and m.HumanoidRootPart.Position end
+    local mob = nearest(workspace:FindFirstChild("Enemies"), live)
+    if mob then return mob end
+    local far = nearest(RS, live)
+    if far then return nil, far.HumanoidRootPart.CFrame end
+    local origin = workspace:FindFirstChild("_WorldOrigin")
+    local sp = nearest(origin and origin:FindFirstChild("EnemySpawns"), function(p) return p:IsA("BasePart") and p.Position end)
+    if sp then return nil, sp.CFrame end
+end
+-- đánh nếu có, chưa có thì bay tới chỗ nó sinh ra; trả về false nếu không thấy gì
+local function hunt(names, flag, gather, stop)
+    local mob, spot = find(names)
+    if mob then fight(mob, flag, gather, stop) return true end
+    if spot then flyTo(spot + Vector3.new(0, 30, 0)) return true end
+    return false
+end
+
+-- Chặn mở hội thoại NPC ngoài mục tiêu farm; StartQuest vẫn gọi trực tiếp qua CommF_
+local questNpcPosition, promptStates = nil, {}
+local function promptNpcModel(prompt)
+    local node = prompt.Parent
+    while node and node ~= workspace do
+        if node:IsA("Model") and node:FindFirstChildOfClass("Humanoid") then
+            local enemies = workspace:FindFirstChild("Enemies")
+            if enemies and node:IsDescendantOf(enemies) then return nil end
+            for _, player in ipairs(Players:GetPlayers()) do
+                if player.Character == node then return nil end
+            end
+            return node
+        end
+        node = node.Parent
+    end
+end
+local function applyNpcPrompt(prompt)
+    if not prompt or not prompt.Parent then return end
+    local model = promptNpcModel(prompt)
+    if not model then return end
+    if promptStates[prompt] == nil then promptStates[prompt] = prompt.Enabled end
+    local keepForQuest = questNpcPosition and (model:GetPivot().Position - questNpcPosition).Magnitude <= 18
+    if F.Level and not keepForQuest then
+        prompt.Enabled = false
+    else
+        prompt.Enabled = promptStates[prompt]
+    end
+end
+for _, o in ipairs(workspace:GetDescendants()) do
+    if o:IsA("ProximityPrompt") then applyNpcPrompt(o) end
+end
+workspace.DescendantAdded:Connect(function(o)
+    if o:IsA("ProximityPrompt") then task.defer(applyNpcPrompt, o) end
+end)
+task.spawn(function()
+    while task.wait(1) do
+        for prompt in pairs(promptStates) do
+            if prompt and prompt.Parent then applyNpcPrompt(prompt) else promptStates[prompt] = nil end
+        end
+        if not F.Level then
+            for prompt, old in pairs(promptStates) do
+                if prompt and prompt.Parent then pcall(function() prompt.Enabled = old end) end
+                promptStates[prompt] = nil
+            end
+        end
+    end
+end)
+
+-- ===== farm level: đọc nhiệm vụ và NPC từ dữ liệu của game =====
+local function gameQuest(level)
+    local quests = require(RS:WaitForChild("Quests", 5))
+    local npcs = require(RS:WaitForChild("GuideModule", 5)).Data.NPCList
+    local marine = plr.Team and plr.Team.Name == "Marines"
+    local skip = {BartiloQuest = true, CitizenQuest = true, [marine and "BanditQuest1" or "MarineQuest"] = true}
+    local best
+    for npc, info in pairs(npcs) do
+        for _, req in pairs(info.Levels or {}) do
+            if req <= level and (not best or req > best.req) then
+                for name, list in pairs(quests) do
+                    for index, q in pairs(list) do
+                        if not skip[name] and q.LevelReq == req then
+                            for mob, count in pairs(q.Task or {}) do
+                                if count > 1 then best = {req = req, mob = mob, quest = name, index = index, npc = npc.CFrame} end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return best
+end
+local SUB_NPC = CFrame.new(-16246.041, 38.48, 1376.539)
+local accepted, anchor, anchorMob
+local function questVisible()
+    local ok, v, t = pcall(function()
+        local q = plr.PlayerGui.Main.Quest
+        return q.Visible, q.Container.QuestTitle.Title.Text
+    end)
+    return ok and v, ok and t or ""
+end
+local guiSeen, takenAt, need = false, 0, 8
+local function questActive(key)
+    if questVisible() then guiSeen = true return true end
+    if guiSeen then return false end -- đọc được bảng thì tin theo bảng
+    return accepted == key and kills < need and os.clock() - takenAt < 300
+end
+local function farmLevel()
+    local level = plr.Data.Level.Value
+    local ok, q = pcall(gameQuest, level)
+    if not (ok and q) then once("Không đọc được dữ liệu nhiệm vụ của game") warn(q) task.wait(3) return end
+    local root = hrp()
+    if not root then return end
+    questNpcPosition = q.npc.Position
+    -- cập nhật ngoại lệ cho NPC nhận nhiệm vụ; StartQuest không bị chặn
+    for prompt in pairs(promptStates) do applyNpcPrompt(prompt) end
+    -- NPC ở đảo ngầm mà mình còn trên mặt biển
+    if q.npc.Position.Y < -500 and root.Position.Y > -500 then
+        if flyTo(SUB_NPC) then
+            pcall(function() RS.Modules.Net["RF/SubmarineWorkerSpeak"]:InvokeServer("TravelToSubmergedIsland") end)
+            task.wait(5)
+        end
+        return
+    end
+    local key = q.quest .. q.index
+    if anchorMob ~= q.mob then
+        anchor, anchorMob = nil, q.mob
+        note("Cấp " .. level .. " → " .. q.mob .. " (" .. q.quest .. " " .. q.index .. ")")
+    end
+    local visible, title = questVisible()
+    local word = clean(q.mob):gsub("y$", ""):gsub("man$", "m")
+    if visible and ((accepted and accepted ~= key) or (not accepted and title ~= "" and not title:lower():find(word, 1, true))) then
+        call("AbandonQuest")
+        accepted = nil
+        return
+    end
+    if not questActive(key) then
+        if not flyTo(q.npc + Vector3.new(0, 3, 0)) then return end
+        task.wait(1)
+        local result = call("StartQuest", q.quest, q.index)
+        warn("StartQuest " .. key .. " -> " .. tostring(result))
+        accepted, takenAt, kills, tagged = key, os.clock(), 0, {}
+        need = 8
+        pcall(function()
+            for _, count in pairs(require(RS.Quests)[q.quest][q.index].Task) do need = count end
+        end)
+        task.wait(1)
+        if questVisible() then guiSeen = true end
+        return -- không bay lên xuống nữa, vòng sau đi đánh
+    end
+    accepted = key
+    local mob, spot = find({q.mob})
+    if mob then
+        anchor = fight(mob, "Level", true, function() return not questActive(key) end) or anchor
+    elseif anchor then
+        flyTo(CFrame.new(anchor + Vector3.new(0, height(), 0))) -- đứng đợi tại bãi
+    else
+        flyTo((spot or q.npc) + Vector3.new(0, 30, 0))
+    end
+end
+
+-- ===== boss, rương, raid =====
+local tried = {} -- rương vừa thử, tạm bỏ qua để không kẹt một chỗ
+local function chest()
+    local root = hrp()
+    if not root then return end
+    local best, dist = nil, math.huge
+    for _, c in ipairs(game:GetService("CollectionService"):GetTagged("_ChestTagged")) do
+        local d = (c:GetPivot().Position - root.Position).Magnitude
+        if not c:GetAttribute("IsDisabled") and os.clock() - (tried[c] or -999) > 60 and d < dist then best, dist = c, d end
+    end
+    if not best then once("Đang chờ rương mới") return false end
+    if flyTo(best:GetPivot(), true) then
+        tried[best] = os.clock()
+        if firetouchinterest then
+            local parts = best:GetDescendants()
+            table.insert(parts, best)
+            for _, p in ipairs(parts) do
+                if p:IsA("BasePart") then
+                    firetouchinterest(root, p, 0)
+                    firetouchinterest(root, p, 1)
+                end
+            end
+        end
+        task.wait(0.3)
+    end
+end
+-- kiếm nằm trong kho vẫn tính là đã có
+local inventory, inventoryAt = {}, -999
+local function owned(name)
+    if has(name) then return true end
+    if os.clock() - inventoryAt > 10 then
+        local ok, list = pcall(call, "getInventory")
+        if ok and type(list) == "table" then inventory, inventoryAt = list, os.clock() end
+    end
+    if type(inventory) == "table" then
+        for _, item in pairs(inventory) do
+            if type(item) == "table" and (item.Name == name or item.Name == name:gsub("%s*%([^)]*%)$", "")) then
+                return true
+            end
+        end
+    end
+    return false
+end
+local elites = {"Diablo", "Deandre", "Urban"}
+local function elite(flag)
+    if not World3 then once("Elite chỉ có ở Sea 3") return false end
+    local there
+    for _, name in ipairs(elites) do
+        there = there or workspace.Enemies:FindFirstChild(name) or RS:FindFirstChild(name)
+    end
+    if not there then once("Đang chờ Elite xuất hiện") return false end
+    local visible, title = questVisible()
+    local mine = false
+    for _, name in ipairs(elites) do
+        if title:find(name, 1, true) then mine = true end
+    end
+    if not (visible and mine) then
+        if visible then call("AbandonQuest") accepted = nil task.wait(0.5) end
+        call("EliteHunter")
+        task.wait(1)
+    end
+    return hunt(elites, flag)
+end
+local function katakuri()
+    if not World3 then once("Katakuri chỉ có ở Sea 3") return false end
+    if hunt({"Dough King", "Cake Prince"}, "Katakuri") then return end
+    pcall(call, "SweetChaliceNpc")
+    pcall(call, "CakePrinceSpawner")
+    if not hunt({"Cookie Crafter", "Cake Guard", "Baking Staff", "Head Baker"}, "Katakuri", true,
+        function() return workspace.Enemies:FindFirstChild("Cake Prince") end) then
+        flyTo(CFrame.new(-2130.8, 90, -12327.8))
+    end
+end
+local function dark()
+    if not World2 then once("Râu Đen chỉ có ở Sea 2") return false end
+    if hunt({"Darkbeard"}, "Dark") then return end
+    local fist = has("Fist of Darkness")
+    if not fist then return chest() end
+    local arena = workspace.Map:FindFirstChild("DarkbeardArena")
+    local pad = arena and arena:FindFirstChild("Summoner") and arena.Summoner:FindFirstChild("Detection")
+    if not pad then once("Không thấy bệ gọi Râu Đen, hãy tự đặt Fist of Darkness") return false end
+    plr.Character.Humanoid:EquipTool(fist)
+    if flyTo(pad.CFrame) and firetouchinterest then
+        firetouchinterest(fist.Handle, pad, 0)
+        firetouchinterest(fist.Handle, pad, 1)
+    end
+end
+local function indra()
+    if not World3 then once("rip_indra chỉ có ở Sea 3") return false end
+    if hunt({"rip_indra True Form", "rip_indra"}, "Indra") then return end
+    if has("God's Chalice") then once("Đã có God's Chalice, hãy tự đặt để gọi rip_indra") return false end
+    return elite("Indra")
+end
+local function cdk()
+    if not World3 then once("CDK làm ở Sea 3") return false end
+    if not owned("Yama") then
+        local progress = call("EliteHunter", "Progress")
+        if type(progress) == "number" and progress >= 30 then
+            local fall = workspace.Map:FindFirstChild("Waterfall")
+            local katana = fall and fall:FindFirstChild("SealedKatana")
+            local handle = katana and katana:FindFirstChild("Handle")
+            if not handle then once("Chưa thấy Yama, hãy tới Waterfall một lần") return false end
+            if flyTo(handle.CFrame) then fireclickdetector(handle.ClickDetector) task.wait(0.5) end
+            return
+        end
+        once("Cần hạ đủ 30 Elite để lấy Yama")
+        return elite("CDK")
+    end
+    if not owned("Tushita") then once("Chưa có Tushita, hãy bật Lấy Tushita") return false end
+    _G.SelectWeapon = "Sword"
+    if not has("Yama") and not has("Tushita") then call("LoadItem", "Yama") task.wait(1) end
+    call("CDKQuest", "Progress", "Good")
+    call("CDKQuest", "Progress", "Evil")
+    call("CDKQuest", "StartTrial", "Boss")
+    if not hunt({"Cursed Skeleton Boss"}, "CDK") then
+        local turtle = workspace.Map:FindFirstChild("Turtle")
+        local cursed = turtle and turtle:FindFirstChild("Cursed")
+        local door = cursed and cursed:FindFirstChild("BossDoor")
+        if door then flyTo(door.CFrame) else return false end
+    end
+end
+local function raid()
+    local locations = workspace._WorldOrigin.Locations
+    local root = hrp()
+    local island
+    for i = 5, 1, -1 do
+        for _, l in ipairs(locations:GetChildren()) do
+            if not island and l.Name == "Island " .. i and root and (l.Position - root.Position).Magnitude < 4000 then island = l end
+        end
+    end
+    if island then
+        for _, m in ipairs(workspace.Enemies:GetChildren()) do
+            if alive(m) and (m.HumanoidRootPart.Position - island.Position).Magnitude < 1000 then fight(m, "Raid") return end
+        end
+        flyTo(island.CFrame + Vector3.new(0, 60, 0))
+    elseif has("Special Microchip") then
+        local map = World2 and workspace.Map.CircleIsland or World3 and workspace.Map["Boat Castle"]
+        if map then
+            if World3 then call("requestEntrance", Vector3.new(-5075.5, 314.51, -3150.02)) end
+            fireclickdetector(map.RaidSummon2.Button.Main.ClickDetector)
+            task.wait(10)
+        end
+    else
+        call("RaidsNpc", "Select", _G.SelectChip or "Flame")
+        task.wait(5)
+    end
+end
+local function law()
+    if not World2 then once("Raid Law chỉ có ở Sea 2") return false end
+    if hunt({"Order"}, "Law") then return end
+    if not has("Microchip") then call("BlackbeardReward", "Microchip", "2") task.wait(2) end
+    if has("Microchip") then
+        fireclickdetector(workspace.Map.CircleIsland.RaidSummon.Button.Main.ClickDetector)
+        task.wait(5)
+    else
+        once("Chưa mua được Microchip (thiếu Fragment hoặc đang hồi)")
+        return false
+    end
+end
+
+local torches = {Vector3.new(-10752, 417, -9366), Vector3.new(-11672, 334, -9474), Vector3.new(-12132, 521, -10655),
+    Vector3.new(-13336, 486, -6985), Vector3.new(-13489, 332, -7925)}
+local function tushita()
+    if not World3 then once("Tushita làm ở Sea 3") return false end
+    if owned("Tushita") then once("Đã có Tushita") return false end
+    if hunt({"Longma"}, "Tushita") then return end
+    local torch = has("Holy Torch")
+    if torch then
+        plr.Character.Humanoid:EquipTool(torch)
+        for _, p in ipairs(torches) do
+            if not flyTo(CFrame.new(p)) then return end
+            task.wait(1.5)
+        end
+        return
+    end
+    if not (workspace.Enemies:FindFirstChild("rip_indra True Form") or RS:FindFirstChild("rip_indra True Form")) then
+        once("Cần server đang có rip_indra True Form để lấy Holy Torch")
+        return false
+    end
+    call("requestEntrance", Vector3.new(5657.886, 1013.079, -335.5))
+    task.wait(1)
+    if flyTo(CFrame.new(5711.875, 45.828, 254.17)) then task.wait(15) end
+end
+
+-- ===== random trái: bay tới NPC Blox Fruit Gacha rồi quay =====
+local nextRoll = {Random = 0}
+local gachaCF -- vị trí NPC đã tìm được
+local function isGacha(o)
+    if not o:IsA("Model") then return false end
+    local n = o.Name:lower()
+    return n:find("gacha", 1, true) or n:find("dealer cousin", 1, true) or n == "zioles"
+end
+local function gachaNpc()
+    for _, parent in ipairs({workspace, RS}) do
+        local folder = parent:FindFirstChild("NPCs")
+        for _, o in ipairs(folder and folder:GetDescendants() or {}) do
+            if isGacha(o) then return o end
+        end
+    end
+    for _, o in ipairs(workspace:GetDescendants()) do
+        if isGacha(o) then return o end
+    end
+end
+-- bay thẳng tới đúng đảo có NPC: Sea 1 Middle Town, Sea 2 Café, Sea 3 Mansion
+local function gachaIsland()
+    local origin = workspace:FindFirstChild("_WorldOrigin")
+    local folder = origin and origin:FindFirstChild("Locations")
+    local names = World3 and {"mansion"} or World2 and {"cafe", "café"} or {"middle town", "middletown", "middle"}
+    for _, w in ipairs(names) do
+        for _, l in ipairs(folder and folder:GetChildren() or {}) do
+            if l:IsA("BasePart") and l.Name:lower():find(w, 1, true) then return l.Position end
+        end
+    end
+    -- không thấy tên đảo thì dùng toạ độ dự phòng
+    if World3 then return Vector3.new(-12471, 375, -7551) end
+    if World2 then return Vector3.new(-385, 73, 298) end
+end
+local function scanGacha()
+    local npc = gachaNpc()
+    if npc then gachaCF = npc:GetPivot() return npc end
+    local pos = gachaCF and gachaCF.Position or gachaIsland()
+    if not pos then return end
+    pcall(function() plr:RequestStreamAroundAsync(pos) end)
+    if not flyTo(CFrame.new(pos.X, math.max(pos.Y, 0) + 30, pos.Z)) then return end
+    for _ = 1, 10 do -- đợi đảo tải xong
+        npc = gachaNpc()
+        if npc then gachaCF = npc:GetPivot() return npc end
+        task.wait(0.5)
+    end
+end
+local function roll(flag)
+    if os.clock() < nextRoll[flag] then return false end
+    nextRoll[flag] = os.clock() + 1800 -- thử lại sau 30 phút
+    note("Đang bắt đầu random bằng tiền...")
+    F.Going = true
+    local ok, err = pcall(function()
+        local npc = scanGacha()
+        if not npc then
+            nextRoll[flag] = os.clock() + 300
+            if F[flag] then note("Tới đảo nhưng chưa thấy NPC random, 5 phút nữa thử lại") end
+            return
+        end
+        local pivot = npc:GetPivot()
+        if not flyTo(pivot * CFrame.new(0, 0, -5)) then return end
+        task.wait(1)
+        -- mua bằng tiền theo cách của hai bản cũ
+        local function beli() return plr.Data.Beli.Value end
+        local before = beli()
+        -- 1) bắt chuyện với NPC  2) Check  3) Purchase
+        local talk = RS.Remotes:FindFirstChild("OnTalkToNPC")
+        if talk then talk:FireServer(npc) end
+        task.wait(1)
+        local gacha = RS.Modules.Net:FindFirstChild("RF/GachaNetworkRF")
+        local result = "không thấy remote gacha"
+        local function ask(context)
+            local reply = gacha:InvokeServer({BoxName = "ZiolesGacha", Context = context, SpokeNPC = "Blox Fruit Gacha"})
+            local shown = tostring(reply)
+            if type(reply) == "table" then pcall(function() shown = game:GetService("HttpService"):JSONEncode(reply) end) end
+            warn("Gacha " .. context .. " -> " .. shown)
+            return shown
+        end
+        if gacha then
+            pcall(ask, "Check")
+            task.wait(0.5)
+            local _, reply = pcall(ask, "Purchase")
+            result = reply
+            task.wait(2)
+        end
+        if beli() >= before then -- chưa trừ tiền thì thử lệnh cũ
+            local reply = call("Cousin", "Buy")
+            warn("Cousin Buy -> " .. tostring(reply))
+            result = tostring(result) .. " | Cousin: " .. tostring(reply)
+        end
+        task.wait(2)
+        if beli() < before then
+            nextRoll[flag] = os.clock() + CONFIG.GioRandom * 3600
+            if _G.LocOnRoll then _G.LocOnRoll() end
+            note("Đã random trái xong, lần sau sau " .. CONFIG.GioRandom .. " giờ")
+        else
+            nextRoll[flag] = os.clock() + 1800
+            note("Chưa random được, server trả về: " .. tostring(result):sub(1, 200))
+        end
+    end)
+    F.Going = false
+    if not ok then note("Random lỗi: " .. tostring(err)) end
+end
+
+-- theo thứ tự ưu tiên; chức năng đang phải chờ (trả về false) thì nhường cho chức năng sau
+local jobs = {{"Random", function() return roll("Random") end}, {"Dark", dark}, {"Indra", indra}, {"Katakuri", katakuri}, {"CDK", cdk}, {"Tushita", tushita}, {"Law", law}, {"Raid", raid},
+    {"Elite", function() return elite("Elite") end}, {"Level", farmLevel}, {"Chest", chest}}
+local jobRetryAt = {}
+task.spawn(function()
+    while task.wait(0.25) do
+        for _, job in ipairs(jobs) do
+            local key = job[1]
+            if F[key] and os.clock() >= (jobRetryAt[key] or 0) then
+                local ok, result = pcall(job[2])
+                if not ok then
+                    local message = key .. ": " .. tostring(result)
+                    warn(message)
+                    _G.LocErr = message
+                    jobRetryAt[key] = os.clock() + 2.5
+                    once(key .. " lỗi: " .. tostring(result):sub(1, 120))
+                elseif result ~= false then
+                    _G.LocErr = nil
+                    jobRetryAt[key] = 0
+                    break
+                else
+                    jobRetryAt[key] = 0
+                end
+            end
+        end
+    end
+end)
+task.spawn(function() -- trái, awaken
+    while task.wait(2) do
+        if F.Store then
+            for _, place in ipairs({plr.Backpack, plr.Character}) do
+                for _, t in ipairs(place:GetChildren()) do
+                    local name = t:IsA("Tool") and t:GetAttribute("OriginalName")
+                    if name and t.Name:find("Fruit") then pcall(call, "StoreFruit", name, t) end
+                end
+            end
+        end
+        local stats = {}
+        for _, p in ipairs({{"PMelee", "Melee"}, {"PDefense", "Defense"}, {"PSword", "Sword"}, {"PGun", "Gun"}, {"PFruit", "Demon Fruit"}}) do
+            if F[p[1]] then table.insert(stats, p[2]) end
+        end
+        local points = plr.Data:FindFirstChild("Points")
+        if points and points.Value > 0 and #stats > 0 then -- chọn nhiều chỉ số thì chia đều
+            local each = math.ceil(points.Value / #stats)
+            for _, stat in ipairs(stats) do
+                if points.Value > 0 then pcall(call, "AddPoint", stat, math.min(each, points.Value)) end
+            end
+        end
+        if F.Awaken then pcall(call, "Awakener", "Check") pcall(call, "Awakener", "Awaken") end
+    end
+end)
+plr.Idled:Connect(function() -- chống văng AFK
+    local vu = game:GetService("VirtualUser")
+    vu:CaptureController()
+    vu:ClickButton2(Vector2.new())
+end)
+
+-- đòn võ/kiếm (giữ nguyên Fast Attack bản cũ)
+do
+local v1 = next
+local v2 = {
+    game.ReplicatedStorage.Util,
+    game.ReplicatedStorage.Common,
+    game.ReplicatedStorage.Remotes,
+    game.ReplicatedStorage.Assets,
+    game.ReplicatedStorage.FX,
+}
+local v3 = nil
+local u4 = nil
+local u5 = nil
+
+while true do
+    local v6
+
+    v3, v6 = v1(v2, v3)
+
+    if v3 == nil then
+        break
+    end
+
+    local v7 = next
+    local v8, v9 = v6:GetChildren()
+
+    while true do
+        local v10
+
+        v9, v10 = v7(v8, v9)
+
+        if v9 == nil then
+            break
+        end
+        if v10:IsA('RemoteEvent') and v10:GetAttribute('Id') then
+            u5 = v10:GetAttribute('Id')
+            u4 = v10
+        end
+    end
+
+    v6.ChildAdded:Connect(function(p11)
+        if p11:IsA('RemoteEvent') and p11:GetAttribute('Id') then
+            u5 = p11:GetAttribute('Id')
+            u4 = p11
+        end
+    end)
+end
+
+task.spawn(function()
+    while task.wait(0.0001) do
+        -- Só executa se o toggle estiver ativado
+        if running() and hrp() then
+            local _Character = game.Players.LocalPlayer.Character
+            local v13
+
+            if _Character then
+                v13 = _Character:FindFirstChild('HumanoidRootPart')
+            else
+                v13 = _Character
+            end
+
+            local v14, v15, v16 = ipairs({
+                workspace.Enemies,
+                workspace.Characters,
+            })
+            local u17 = {}
+
+            while true do
+                local v18
+
+                v16, v18 = v14(v15, v16)
+
+                if v16 == nil then
+                    break
+                end
+
+                local v19, v20, v21 = ipairs(v18 and v18:GetChildren() or {})
+
+                while true do
+                    local v22
+
+                    v21, v22 = v19(v20, v21)
+
+                    if v21 == nil then
+                        break
+                    end
+
+                    local _HumanoidRootPart = v22:FindFirstChild('HumanoidRootPart')
+                    local _Humanoid = v22:FindFirstChild('Humanoid')
+
+                    if v22 ~= _Character and (_HumanoidRootPart and (_Humanoid and (_Humanoid.Health > 0 and (_HumanoidRootPart.Position - v13.Position).Magnitude <= 60))) then
+                        local v25, v26, v27 = ipairs(v22:GetChildren())
+
+                        while true do
+                            local v28
+
+                            v27, v28 = v25(v26, v27)
+
+                            if v27 == nil then
+                                break
+                            end
+                            if v28:IsA('BasePart') and (_HumanoidRootPart.Position - v13.Position).Magnitude <= 60 then
+                                u17[#u17 + 1] = {v22, v28}
+                            end
+                        end
+                    end
+                end
+            end
+
+            local _Tool = _Character:FindFirstChildOfClass('Tool')
+
+            if #u17 > 0 and (_Tool and (_Tool:GetAttribute('WeaponType') == 'Melee' or _Tool:GetAttribute('WeaponType') == 'Sword')) then
+                pcall(function()
+                    require(game.ReplicatedStorage.Modules.Net):RemoteEvent('RegisterHit', true)
+                    game.ReplicatedStorage.Modules.Net['RE/RegisterAttack']:FireServer()
+
+                    local _Head = u17[1][1]:FindFirstChild('Head')
+
+                    if _Head then
+                        game.ReplicatedStorage.Modules.Net['RE/RegisterHit']:FireServer(_Head, u17, {}, tostring(game.Players.LocalPlayer.UserId):sub(2, 4) .. tostring(coroutine.running()):sub(11, 15))
+                        cloneref(u4):FireServer(string.gsub('RE/RegisterHit', '.', function(p31)
+                            return string.char(bit32.bxor(string.byte(p31), math.floor(workspace:GetServerTimeNow() / 10 % 10) + 1))
+                        end), bit32.bxor(u5 + 909090, game.ReplicatedStorage.Modules.Net.seed:InvokeServer() * 2), _Head, u17)
+                    end
+                end)
+            end
+        end
+    end
+end)
+end
+
+-- ===== menu =====
+local win = Library:CreateWindow({Title = "Lộc Hub", Desc = "Blox Fruits"})
+local n = 0
+local function group(tab, name) return win:AddTab(tab):AddLeftGroupbox(name) end
+local toggles = {}
+local function toggle(g, title, flag)
+    n += 1
+    toggles[flag] = g:AddToggle("t" .. n, {Title = title, Default = false, Callback = function(v) F[flag] = v end})
+end
+local farm = group("Farm", "Farm")
+farm:AddDropdown("weapon", {Title = "Chọn vũ khí", Values = {"Melee", "Sword", "Fruit", "Gun"}, Default = "Melee",
+    Callback = function(v) _G.SelectWeapon = v end})
+toggle(farm, "Farm Max Level", "Level")
+toggle(farm, "Nhặt Rương", "Chest")
+toggle(farm, "Nâng Chỉ Số Võ (Melee)", "PMelee")
+toggle(farm, "Nâng Chỉ Số Máu (Defense)", "PDefense")
+toggle(farm, "Nâng Chỉ Số Kiếm (Sword)", "PSword")
+toggle(farm, "Nâng Chỉ Số Súng (Gun)", "PGun")
+toggle(farm, "Nâng Chỉ Số Trái (Fruit)", "PFruit")
+farm:AddSlider({Title = "Tốc Độ Bay", Min = 30, Max = 350, Default = 80, Callback = function(v) _G.FlySpeed = v end})
+farm:AddSlider({Title = "Độ Cao (Võ/Trái)", Min = 5, Max = 40, Default = 10, Callback = function(v) _G.MeleeHeight = v end})
+farm:AddSlider({Title = "Độ Cao (Kiếm/Súng)", Min = 5, Max = 40, Default = 10, Callback = function(v) _G.FarmHeight = v end})
+note(World2 and "Bạn đang ở Sea 2" or World3 and "Bạn đang ở Sea 3"
+    or (game.PlaceId == 2753915549 or game.PlaceId == 85211729168715) and "Bạn đang ở Sea 1"
+    or "Không nhận ra sea (PlaceId " .. game.PlaceId .. ")")
+local boss = group("Boss / Item", "Tự làm")
+toggle(boss, "Lấy CDK", "CDK")
+toggle(boss, "Lấy Tushita", "Tushita")
+toggle(boss, "Râu Đen (Dark Fragment)", "Dark")
+toggle(boss, "Katakuri (Mirror Fractal)", "Katakuri")
+toggle(boss, "rip_indra (Dark Dagger)", "Indra")
+toggle(boss, "Săn Elite", "Elite")
+toggle(boss, "Raid Law (Cyborg)", "Law")
+boss:AddButton({Title = "Mua Cyborg"}, function() call("CyborgTrainer", "Buy") end)
+local fruit = group("Trái / Raid", "Trái và Raid")
+fruit:AddToggle("rnd", {Title = "Random Trái (Tiền)", Default = false,
+    Callback = function(v) F.Random = v nextRoll.Random = 0 end})
+toggle(fruit, "Tự Cất Trái", "Store")
+fruit:AddDropdown("chip", {Title = "Chọn Chip", Default = "Flame",
+    Values = {"Flame", "Ice", "Sand", "Dark", "Light", "Magma", "Quake", "Buddha", "Spider", "Phoenix", "Rumble", "Dough"},
+    Callback = function(v) _G.SelectChip = v end})
+toggle(fruit, "Tự Raid", "Raid")
+toggle(fruit, "Tự Awaken", "Awaken")
+
+-- ===== chống chói khi quái chết (không đụng hiệu ứng đánh của bạn) =====
+task.spawn(function()
+    pcall(function()
+        local enemies = workspace:WaitForChild("Enemies")
+        local function watch(m)
+            local h, r = m:WaitForChild("Humanoid", 5), m:WaitForChild("HumanoidRootPart", 5)
+            if not (h and r) then return end
+            local size = m:GetAttribute("LocSize") or r.Size
+            h.HealthChanged:Connect(function(hp) if hp <= 0 and r.Parent then r.Size = size end end)
+        end
+        enemies.ChildAdded:Connect(function(m) task.spawn(pcall, watch, m) end)
+        for _, m in ipairs(enemies:GetChildren()) do task.spawn(pcall, watch, m) end
+    end)
+end)
+
+-- ===== FIX LAG: ẩn bản đồ trên máy bạn, va chạm và quái/NPC giữ nguyên =====
+task.spawn(function()
+    local ok, err = pcall(function()
+        local Lighting = game:GetService("Lighting")
+        local on, saved, shadows, version = false, {}, Lighting.GlobalShadows, 0
+        local function protected(o)
+            for _, name in ipairs({"Enemies", "Characters", "NPCs"}) do
+                local folder = workspace:FindFirstChild(name)
+                if folder and o:IsDescendantOf(folder) then return true end
+            end
+            return plr.Character ~= nil and o:IsDescendantOf(plr.Character)
+        end
+        local function hide(o)
+            local prop, value
+            if o:IsA("BasePart") then prop, value = "LocalTransparencyModifier", 1
+            elseif o:IsA("Decal") then prop, value = "Transparency", 1
+            elseif o:IsA("ParticleEmitter") or o:IsA("Trail") or o:IsA("Beam") or o:IsA("Light") or o:IsA("Fire")
+                or o:IsA("Smoke") or o:IsA("Sparkles") then prop, value = "Enabled", false
+            end
+            if not prop or saved[o] or protected(o) then return end
+            saved[o] = {prop, o[prop]}
+            o[prop] = value
+        end
+        workspace.DescendantAdded:Connect(function(o) if on then pcall(hide, o) end end)
+        local function set(v)
+            on = v
+            version += 1
+            local mine = version
+            Lighting.GlobalShadows = not v and shadows
+            if v then
+                for i, o in ipairs(workspace:GetDescendants()) do
+                    if version ~= mine then return end
+                    pcall(hide, o)
+                    if i % 1500 == 0 then task.wait() end
+                end
+            else
+                for o, old in pairs(saved) do pcall(function() o[old[1]] = old[2] end) end
+                saved = {}
+            end
+        end
+        toggles.Map = farm:AddToggle("fixlag", {Title = "Ẩn Bản Đồ", Default = false, Callback = set})
+    end)
+    if not ok then warn("Fix lag lỗi: " .. tostring(err)) end
+end)
+
+-- ===== SHOP theo Sea đang đứng =====
+local goSeller, goShopping -- lộ trình dùng lại hàm đi tới người bán
+task.spawn(function()
+    local ok, err = pcall(function()
+        local remote = game:GetService("ReplicatedStorage"):WaitForChild("Remotes"):WaitForChild("CommF_")
+        local sea = World3 and 3 or World2 and 2 or 1
+        local function item(name, title) return {title or name, {"BuyItem", name}} end
+        local function style(cmd, title) return {title, {cmd}} end
+        local function reward(kind, title) return {title, {"BlackbeardReward", kind, "1"}, {"BlackbeardReward", kind, "2"}} end
+        local shops = {
+            [1] = {
+                {"Kiếm", {item("Cutlass"), item("Katana"), item("Iron Mace"), item("Duel Katana"), item("Triple Katana"),
+                    item("Pipe"), item("Dual-Headed Blade"), item("Bisento"), item("Soul Cane")}},
+                {"Súng", {item("Slingshot"), item("Musket"), item("Flintlock"), item("Refined Slingshot"),
+                    item("Refined Flintlock"), item("Cannon")}},
+                {"Võ", {style("BuyBlackLeg", "Black Leg"), style("BuyElectro", "Electro"), style("BuyFishmanKarate", "Fishman Karate")}},
+                {"Haki / Kỹ năng", {{"Buso Haki", {"BuyHaki", "Buso"}}, {"Geppo (nhảy)", {"BuyHaki", "Geppo"}}, {"Soru (lướt)", {"BuyHaki", "Soru"}}}},
+                {"Phụ kiện", {item("Black Cape"), item("Swordsman Hat"), item("Tomoe Ring")}},
+            },
+            [2] = {
+                {"Võ", {reward("DragonClaw", "Dragon Claw (fragment)"), style("BuySuperhuman", "Superhuman"),
+                    style("BuyDeathStep", "Death Step"), style("BuySharkmanKarate", "Sharkman Karate")}},
+                {"Súng", {item("Dual Flintlock"), reward("Slingshot", "Kabucha (fragment)")}},
+                {"Đổi / Reset", {reward("Refund", "Reset chỉ số (fragment)"), reward("Reroll", "Đổi tộc (fragment)")}},
+            },
+            [3] = {
+                {"Võ", {style("BuyElectricClaw", "Electric Claw"), style("BuyDragonTalon", "Dragon Talon"),
+                    style("BuyGodhuman", "Godhuman"), style("BuySanguineArt", "Sanguine Art")}},
+                {"Đổi / Reset", {reward("Refund", "Reset chỉ số (fragment)"), reward("Reroll", "Đổi tộc (fragment)")}},
+            },
+        }
+        -- tên NPC bán từng món và đảo của họ (theo wiki cộng đồng)
+        local sellers = {
+            ["Cutlass"] = {{"sword dealer"}, {"pirate starter", "pirate island", "windmill"}},
+            ["Katana"] = {{"sword dealer"}, {"pirate starter", "pirate island", "windmill"}},
+            ["Iron Mace"] = {{"sword dealer of the west"}, {"pirate village", "pirate"}},
+            ["Duel Katana"] = {{"sword dealer of the west"}, {"pirate village", "pirate"}},
+            ["Triple Katana"] = {{"master sword dealer"}, {"sky"}},
+            ["Pipe"] = {{"sword dealer of the east", "master sword dealer"}, {"frozen village", "snow"}},
+            ["Dual-Headed Blade"] = {{"master sword dealer"}, {"sky"}},
+            ["Bisento"] = {{"master sword dealer"}, {"sky"}},
+            ["Soul Cane"] = {{"living skeleton"}, {"magma"}},
+            ["Slingshot"] = {{"weapon dealer"}, {"middle"}}, ["Musket"] = {{"weapon dealer"}, {"middle"}},
+            ["Flintlock"] = {{"weapon dealer"}, {"middle"}},
+            ["Refined Slingshot"] = {{"advanced weapon dealer"}, {"marine fortress", "marineford"}},
+            ["Refined Flintlock"] = {{"advanced weapon dealer"}, {"marine fortress", "marineford"}},
+            ["Cannon"] = {{"advanced weapon dealer"}, {"marine fortress", "marineford"}},
+            ["Dual Flintlock"] = {{"advanced weapon dealer"}, {}},
+            ["Black Leg"] = {{"dark step teacher"}, {"pirate village", "pirate"}},
+            ["Electro"] = {{"mad scientist"}, {"sky"}},
+            ["Fishman Karate"] = {{"water kung"}, {"underwater"}},
+            ["Buso Haki"] = {{"ability teacher"}, {"frozen village", "snow"}},
+            ["Geppo (nhảy)"] = {{"ability teacher"}, {"frozen village", "snow"}},
+            ["Soru (lướt)"] = {{"ability teacher"}, {"frozen village", "snow"}},
+            ["Black Cape"] = {{"parlus"}, {"marine fortress", "marineford"}},
+            ["Swordsman Hat"] = {{"hasan"}, {"desert"}},
+            ["Dragon Claw (fragment)"] = {{"sabi"}, {"kingdom of rose", "cafe", "café"}},
+            ["Superhuman"] = {{"martial arts master"}, {"snow mountain"}},
+            ["Death Step"] = {{"phoeyu"}, {"ice castle"}},
+            ["Sharkman Karate"] = {{"sharkman teacher", "daigrock"}, {"forgotten"}},
+            ["Electric Claw"] = {{"previous hero"}, {"turtle"}},
+            ["Dragon Talon"] = {{"uzoth"}, {"hydra", "dojo"}},
+            ["Godhuman"] = {{"ancient monk"}, {"turtle"}},
+            ["Sanguine Art"] = {{"shafi"}, {"tiki"}},
+        }
+        if sea == 3 then -- ở Sea 3 các thầy dạy võ cũ đứng ở Castle on the Sea
+            for _, title in ipairs({"Black Leg", "Electro", "Fishman Karate", "Superhuman", "Death Step", "Sharkman Karate", "Dragon Claw (fragment)"}) do
+                sellers[title][2] = {"castle on the sea", "boat castle", "castle"}
+            end
+            table.insert(shops[3], 2, {"Võ cũ", {style("BuyBlackLeg", "Black Leg"), style("BuyElectro", "Electro"),
+                style("BuyFishmanKarate", "Fishman Karate"), style("BuySuperhuman", "Superhuman"), style("BuyDeathStep", "Death Step"),
+                style("BuySharkmanKarate", "Sharkman Karate"), reward("DragonClaw", "Dragon Claw (fragment)")}})
+        end
+        -- tên trùng khớp trước, sau đó mới tới tên chứa
+        local function findSeller(names)
+            for _, exact in ipairs({true, false}) do
+                for _, want in ipairs(names) do
+                    for _, parent in ipairs({workspace, RS}) do
+                        local folder = parent:FindFirstChild("NPCs")
+                        for _, o in ipairs(folder and folder:GetDescendants() or {}) do
+                            local n = o.Name:lower()
+                            if o:IsA("Model") and (n == want or not exact and n:find(want, 1, true)) then return o end
+                        end
+                    end
+                end
+            end
+        end
+        local function islandPosition(names)
+            local origin = workspace:FindFirstChild("_WorldOrigin")
+            local folder = origin and origin:FindFirstChild("Locations")
+            for _, want in ipairs(names) do
+                for _, l in ipairs(folder and folder:GetChildren() or {}) do
+                    if l:IsA("BasePart") and l.Name:lower():find(want, 1, true) then return l.Position end
+                end
+            end
+        end
+        local function travel(cf)
+            local root = hrp()
+            if not root then return false end
+            -- Underwater City nằm rất xa, phải đi qua cổng
+            if cf.Position.X > 20000 and root.Position.X < 20000 then
+                pcall(function() remote:InvokeServer("requestEntrance", Vector3.new(61163.85, 11.68, 1819.78)) end)
+                task.wait(1)
+            end
+            return flyTo(cf)
+        end
+        -- bay tới tận người bán; không tới được thì KHÔNG mua
+        local function goToSeller(title, fromRoute)
+            local seller = sellers[title]
+            if not seller then note("Chưa biết ai bán " .. title) return false end
+            if running() and not fromRoute then note("Tắt farm trước rồi mới đi mua được") return false end
+            F.Going = true
+            local done, arrived = pcall(function()
+                local npc = findSeller(seller[1])
+                if not npc then -- chưa thấy NPC thì bay tới đảo cho game tải
+                    local pos = islandPosition(seller[2])
+                    if not pos then return false end
+                    pcall(function() plr:RequestStreamAroundAsync(pos) end)
+                    if not travel(CFrame.new(pos.X, math.max(pos.Y, 0) + 40, pos.Z)) then return false end
+                    for _ = 1, 10 do
+                        npc = findSeller(seller[1])
+                        if npc then break end
+                        task.wait(0.5)
+                    end
+                end
+                if not npc then return false end
+                note("Đang bay tới " .. npc.Name)
+                if not travel(npc:GetPivot() * CFrame.new(0, 0, -4)) then return false end
+                task.wait(1)
+                return F.Going == true
+            end)
+            F.Going = false
+            if not (done and arrived) then note("Không tới được người bán " .. title) return false end
+            return true
+        end
+        goSeller = goToSeller
+        goShopping = function() -- kiếm, súng, haki, phụ kiện (võ do lộ trình lo)
+            local allConfirmed = true
+            for _, section in ipairs(shops[sea]) do
+                if section[1] ~= "Đổi / Reset" and not section[1]:find("Võ") then
+                    for _, entry in ipairs(section[2]) do
+                        if not F.Shop then return false end
+                        if entry[2][1] ~= "BlackbeardReward" and not owned(entry[1]) then
+                            if goToSeller(entry[1], true) then
+                                local okBuy = pcall(function()
+                                    for i = 2, #entry do remote:InvokeServer(unpack(entry[i])) end
+                                end)
+                                task.wait(1)
+                                inventoryAt = -999
+                                if not okBuy or not owned(entry[1]) then allConfirmed = false end
+                            else
+                                allConfirmed = false
+                            end
+                        end
+                    end
+                end
+            end
+            return allConfirmed
+        end
+        local tab = win:AddTab("Shop")
+        local buyingAll, allArmed = false, -99
+        -- chép tên + vị trí mọi NPC đang có, để đối chiếu người bán
+        tab:AddLeftGroupbox("Công cụ"):AddButton({Title = "Chép danh sách NPC", Callback = function()
+            local lines, seen = {"Sea " .. sea}, {}
+            for _, parent in ipairs({workspace, RS}) do
+                local folder = parent:FindFirstChild("NPCs")
+                for _, o in ipairs(folder and folder:GetChildren() or {}) do
+                    if o:IsA("Model") and not seen[o.Name] then
+                        seen[o.Name] = true
+                        local p = o:GetPivot().Position
+                        table.insert(lines, ("%s | %d, %d, %d"):format(o.Name, p.X, p.Y, p.Z))
+                    end
+                end
+            end
+            local text = table.concat(lines, "\n")
+            print(text)
+            local copied = setclipboard and pcall(setclipboard, text)
+            note(copied and ("Đã chép " .. (#lines - 1) .. " NPC, dán vào chat") or "Máy không chép được, xem danh sách trong F9")
+        end})
+        tab:AddLeftGroupbox("Di chuyển"):AddButton({Title = "Dừng đi mua", Callback = function() F.Going, buyingAll = false, false end})
+        tab:AddLeftGroupbox("Mua nhanh"):AddButton({Title = "Mua Tất Cả Sea " .. sea, Callback = function()
+            if buyingAll then return end
+            if os.clock() - allArmed > 4 then
+                allArmed = os.clock()
+                note("Bấm lần nữa để mua tất cả (tốn nhiều Beli/Fragment)")
+                return
+            end
+            if running() then note("Tắt farm trước rồi mới đi mua được") return end
+            buyingAll = true
+            local allConfirmed, checked = true, 0
+            local okAll, errAll = pcall(function()
+                for _, section in ipairs(shops[sea]) do
+                    if section[1] ~= "Đổi / Reset" and section[1] ~= "Võ cũ" then
+                        for _, entry in ipairs(section[2]) do
+                            if not buyingAll then return end
+                            if not owned(entry[1]) then
+                                checked += 1
+                                if goToSeller(entry[1]) then
+                                    local okBuy = pcall(function()
+                                        for i = 2, #entry do remote:InvokeServer(unpack(entry[i])) end
+                                    end)
+                                    task.wait(1)
+                                    inventoryAt = -999
+                                    if not okBuy or not owned(entry[1]) then allConfirmed = false end
+                                else
+                                    allConfirmed = false
+                                end
+                            end
+                        end
+                    end
+                end
+            end)
+            buyingAll = false
+            if not okAll then
+                note("Mua tất cả bị gián đoạn: " .. tostring(errAll))
+            elseif allConfirmed then
+                note("Đã kiểm tra xong; các món đủ điều kiện đã được xác nhận hoặc đã có sẵn")
+            else
+                note("Đã thử mua " .. checked .. " món; còn món chưa xác nhận, hãy kiểm tra tiền/điều kiện/NPC")
+            end
+        end})
+        local armed, armedAt = nil, 0
+        for _, section in ipairs(shops[sea]) do
+            local box = tab:AddLeftGroupbox("Sea " .. sea .. " - " .. section[1])
+            for _, entry in ipairs(section[2]) do
+                box:AddButton({Title = "Mua " .. entry[1], Callback = function()
+                    -- bấm 2 lần mới mua, tránh lỡ tay mất tiền
+                    if armed ~= entry or os.clock() - armedAt > 4 then
+                        armed, armedAt = entry, os.clock()
+                        note("Bấm lần nữa để mua " .. entry[1])
+                        return
+                    end
+                    armed = nil
+                    if F.Going then note("Đang đi mua món khác, đợi chút") return end
+                    if owned(entry[1]) then note("Túi đồ đã có " .. entry[1]) return end
+                    if not goToSeller(entry[1]) then return end
+                    local okBuy, result = pcall(function()
+                        local last
+                        for i = 2, #entry do last = remote:InvokeServer(unpack(entry[i])) end
+                        return last
+                    end)
+                    task.wait(1)
+                    inventoryAt = -999
+                    if okBuy and owned(entry[1]) then
+                        note("Đã xác nhận có " .. entry[1])
+                    elseif okBuy then
+                        note("Server đã nhận lệnh nhưng chưa xác nhận có " .. entry[1] .. ". Có thể thiếu tiền/điều kiện.")
+                    else
+                        note("Mua lỗi: " .. tostring(result))
+                    end
+                end})
+            end
+        end
+    end)
+    if not ok then warn("Shop lỗi: " .. tostring(err)) end
+end)
+
+-- ===== LỘ TRÌNH CÀY (thêm mới, không đổi phần farm) =====
+do
+    local Http = game:GetService("HttpService")
+    local FILE = "lochub_lotrinh_" .. plr.UserId .. ".json"
+    local sea = World3 and 3 or World2 and 2 or 1
+    local done, retryAt = {}, 0
+    local needFrag, routeText, doing = false, "chưa bật", nil
+    local tryAt = 0
+    pcall(function() done = Http:JSONDecode(readfile(FILE)) end)
+    local function save() pcall(function() writefile(FILE, Http:JSONEncode(done)) end) end
+
+    -- tên tool (mới, cũ), tên trong Shop, giá Beli, giá Fragment, Sea có bán, lệnh mua
+    local function style(names, shop, beli, frag, seas, cmd, need)
+        return {names = names, shop = shop, beli = beli, frag = frag, seas = seas, cmd = cmd, need = need}
+    end
+    local styles = {
+        style({"Dark Step", "Black Leg"}, "Black Leg", 150000, 0, {1, 3}, {{"BuyBlackLeg"}}),
+        style({"Electric", "Electro"}, "Electro", 500000, 0, {1, 3}, {{"BuyElectro"}}),
+        style({"Water Kung Fu", "Fishman Karate"}, "Fishman Karate", 750000, 0, {1, 3}, {{"BuyFishmanKarate"}}),
+        style({"Dragon Breath", "Dragon Claw"}, "Dragon Claw (fragment)", 0, 1500, {2, 3},
+            {{"BlackbeardReward", "DragonClaw", "1"}, {"BlackbeardReward", "DragonClaw", "2"}}),
+        style({"Superhuman"}, "Superhuman", 3000000, 0, {2, 3}, {{"BuySuperhuman"}}),
+        style({"Death Step"}, "Death Step", 2500000, 5000, {2, 3}, {{"BuyDeathStep"}}, "cần Library Key"),
+        style({"Sharkman Karate"}, "Sharkman Karate", 2500000, 5000, {2, 3}, {{"BuySharkmanKarate"}}, "cần Water Key"),
+        style({"Electric Claw"}, "Electric Claw", 3000000, 5000, {3}, {{"BuyElectricClaw"}}, "cần làm nhiệm vụ của thầy"),
+        style({"Dragon Talon"}, "Dragon Talon", 3000000, 5000, {3}, {{"BuyDragonTalon"}}, "cần Fire Essence"),
+        style({"Godhuman"}, "Godhuman", 5000000, 5000, {3}, {{"BuyGodhuman"}}, "cần đủ nguyên liệu"),
+    }
+
+    local tab = win:AddTab("Lộ Trình")
+    local auto = tab:AddLeftGroupbox("Võ (bật kèm Farm Max Level)")
+    toggles.Route = auto:AddToggle("route", {Title = "Tự mua và cày võ", Default = false,
+        Callback = function(v) F.Route, retryAt, needFrag = v, 0, false end})
+    local status = auto:AddLabel("Chưa bật")
+    local function say(t) routeText = t status:SetText(t) end
+    auto:AddButton({Title = "Làm lại lộ trình võ"}, function() done, retryAt = {}, 0 save() end)
+    local move = tab:AddLeftGroupbox("Chuyển Sea (khi đủ điều kiện)")
+    move:AddButton({Title = "Sang Sea 2"}, function() call("TravelDressrosa") end)
+    move:AddButton({Title = "Sang Sea 3"}, function() call("TravelZou") end)
+    local progress = tab:AddLeftGroupbox("Tiến độ"):AddLabel("Đang đọc...")
+
+    local function styleTool(x) return has(x.names[1]) or (x.names[2] and has(x.names[2])) end
+    local function step()
+        needFrag = false
+        for i, x in ipairs(styles) do
+            local key = x.names[1]
+            if not done[key] then
+                local info = ("Võ %d/10: %s"):format(i, key)
+                local tool = styleTool(x)
+                if tool then
+                    if not done["got" .. i] then done["got" .. i] = true save() end
+                    _G.SelectWeapon = "Melee"
+                    local m = tool:FindFirstChild("Level")
+                    local mastery = m and m.Value or 0
+                    local goal = (i == 10) and 0 or 400 -- Godhuman chỉ cần mua; 9 võ trước cần 400
+                    say(info .. " " .. mastery .. "/" .. goal)
+                    if mastery >= goal then
+                        done[key] = true
+                        save()
+                        if goal > 0 then note(key .. " đã đủ 400 mastery") end
+                    end
+                    return false -- nhường cho Farm Level
+                end
+                if not table.find(x.seas, sea) then
+                    say(info .. " - cần sang Sea " .. x.seas[1])
+                    return false
+                end
+                local beli, frag = plr.Data.Beli.Value, plr.Data.Fragments.Value
+                if beli < x.beli or frag < x.frag then
+                    needFrag = frag < x.frag
+                    say(info .. (" - chưa đủ (Beli %d/%d, Fragment %d/%d)"):format(beli, x.beli, frag, x.frag))
+                    return false
+                end
+                -- Không gửi lệnh mua khi thiếu chìa khóa/nguyên liệu quan trọng.
+                local requiredItem = ({[6] = "Library Key", [7] = "Water Key", [9] = "Fire Essence"})[i]
+                if requiredItem and not has(requiredItem) then
+                    say(info .. " - chờ vật phẩm: " .. requiredItem)
+                    return false
+                end
+                if i == 8 and not done.Electric then
+                    say(info .. " - cần Electric 400 trước")
+                    return false
+                end
+                if i == 9 and not done["Dragon Breath"] then
+                    say(info .. " - cần Dragon Breath 400 trước")
+                    return false
+                end
+                if i == 10 then
+                    local needed = {"Superhuman", "Death Step", "Sharkman Karate", "Electric Claw", "Dragon Talon"}
+                    for _, name in ipairs(needed) do
+                        if not done[name] then
+                            say(info .. " - còn thiếu điều kiện: " .. name .. " 400")
+                            return false
+                        end
+                    end
+                end
+                if os.clock() >= tryAt then -- chỉ thử mua sau khi đã xác nhận điều kiện cơ bản
+                    tryAt = os.clock() + 60
+                    for _, c in ipairs(x.cmd) do pcall(call, table.unpack(c)) end
+                    task.wait(1)
+                    if styleTool(x) then return true end
+                end
+                if os.clock() < retryAt or not goSeller then return false end
+                retryAt = os.clock() + 900
+                doing = "Đi mua " .. key
+                if goSeller(x.shop, true) then
+                    for _, c in ipairs(x.cmd) do pcall(call, table.unpack(c)) end
+                    task.wait(2)
+                end
+                if styleTool(x) then retryAt = 0
+                else note("Chưa mua được " .. key .. (x.need and " (" .. x.need .. ")" or "") .. ", 15 phút nữa thử lại") end
+                return true
+            end
+        end
+        say("Đã xong 10 võ")
+        return false
+    end
+    table.insert(jobs, 2, {"Route", step}) -- xếp trước Farm Level và Raid để kịp đi mua
+
+    task.spawn(function()
+        while task.wait(5) do
+            pcall(function()
+                local function mark(ok, text) return (ok and "☑ " or "☐ ") .. text end
+                local lines = {}
+                for _, x in ipairs(styles) do table.insert(lines, mark(done[x.names[1]], x.names[1] .. " 400")) end
+                table.insert(lines, mark(sea >= 2, "Sang Sea 2"))
+                table.insert(lines, mark(sea >= 3, "Sang Sea 3"))
+                table.insert(lines, mark(owned("Soul Guitar") or owned("Skull Guitar"), "Soul Guitar"))
+                table.insert(lines, mark(owned("Cursed Dual Katana"), "CDK"))
+                table.insert(lines, "Level hiện tại: " .. plr.Data.Level.Value)
+                progress:SetText(table.concat(lines, "\n"))
+            end)
+        end
+    end)
+    -- ===== KAITUN: tự chạy theo lộ trình và hiện tiến trình =====
+    local URL = "https://raw.githubusercontent.com/norikihazz-prog/Bf/refs/heads/main/loc_kaitun.txt"
+    if _G.LocStop then pcall(_G.LocStop) end -- chạy lại thì tắt bản trước
+    _G.LocStop = function() for k in pairs(F) do F[k] = false end end
+    local queue = queue_on_teleport or (syn and syn.queue_on_teleport)
+    if queue and not _G.LocQueued then -- đổi Sea thì script tự chạy lại
+        _G.LocQueued = true
+        pcall(queue, 'loadstring(game:HttpGet("' .. URL .. '"))()')
+    end
+
+    local function upTo(count) -- đã cày xong các võ đầu trong lộ trình chưa
+        if not F.Route then return true end
+        for i = 1, count do
+            if not done[styles[i].names[1]] then return false end
+        end
+        return true
+    end
+
+    local function seaJob()
+        doing = nil
+        local level = plr.Data.Level.Value
+        if sea == 1 and level >= 700 and upTo(3) then
+            doing = "Làm nhiệm vụ sang Sea 2"
+            local ice = workspace.Map:FindFirstChild("Ice")
+            local door = ice and ice:FindFirstChild("Door")
+            local doorCF = CFrame.new(1347.7, 37.4, -1325.6)
+            if not door then
+                flyTo(doorCF)
+            elseif door.CanCollide and door.Transparency == 0 then
+                local key = has("Key")
+                if key then
+                    plr.Character.Humanoid:EquipTool(key)
+                    flyTo(doorCF)
+                elseif flyTo(CFrame.new(4849.3, 5.7, 719.6)) then -- Military Detective
+                    task.wait(1)
+                    call("DressrosaQuestProgress", "Detective")
+                end
+            else
+                doing = "Đánh Ice Admiral rồi sang Sea 2"
+                hunt({"Ice Admiral"}, "Level")
+                call("TravelDressrosa")
+            end
+            task.wait(1)
+            return true
+        end
+        if sea == 2 and level >= 1500 and upTo(7) then
+            local progress = call("ZQuestProgress", "Check")
+            if progress == 1 then
+                doing = "Đang sang Sea 3"
+                call("TravelZou")
+                task.wait(5)
+            elseif progress == 0 then
+                doing = "Đánh rip_indra để mở Sea 3"
+                local mob = find({"rip_indra"})
+                if mob then fight(mob, "Level")
+                elseif flyTo(CFrame.new(-1926.3, 12.8, 1738.3)) then
+                    task.wait(1)
+                    call("ZQuestProgress", "Begin")
+                    task.wait(2)
+                end
+            elseif call("BartiloQuestProgress", "Bartilo") ~= 3 then
+                doing = "Cày tiếp (bạn cần làm quest Bartilo để mở Sea 3)"
+                return false
+            elseif not (call("GetUnlockables") or {}).FlamingoAccess then
+                doing = "Cày tiếp (bạn cần đưa Trevor 1 trái từ 1M Beli)"
+                return false
+            else
+                doing = "Đánh Don Swan để mở Sea 3"
+                hunt({"Don Swan"}, "Level")
+            end
+            return true
+        end
+        return false
+    end
+
+    local chipAt = 0
+    local function fragJob() -- lộ trình thiếu Fragment thì đi raid
+        if not needFrag or plr.Data.Level.Value < 1100 then return false end
+        local root, near = hrp(), false
+        for _, l in ipairs(workspace._WorldOrigin.Locations:GetChildren()) do
+            if root and l.Name:find("^Island %d") and (l.Position - root.Position).Magnitude < 4000 then near = true end
+        end
+        if near or has("Special Microchip") then
+            doing = "Raid kiếm Fragment"
+            local before = F.Raid
+            F.Raid = true
+            local ok, err = pcall(raid)
+            F.Raid = before
+            if not ok then warn("Raid: " .. tostring(err)) end
+            return true
+        end
+        if os.clock() >= chipAt then
+            chipAt = os.clock() + 300
+            call("RaidsNpc", "Select", _G.SelectChip or "Flame")
+        end
+        return false
+    end
+
+    for i, job in ipairs(jobs) do
+        if job[1] == "Level" then
+            table.insert(jobs, i, {"Level", fragJob})
+            table.insert(jobs, i, {"Level", seaJob})
+            break
+        end
+    end
+
+    -- ===== lộ trình 25 bước, bảng tiến trình, tự điều khiển =====
+    local function got(i) return done["got" .. i] or done[styles[i].names[1]] end
+    local function nextCost()
+        for i, x in ipairs(styles) do
+            if not got(i) then return x.beli end
+        end
+        return 0
+    end
+    table.insert(jobs, 3, {"Shop", function()
+        if not (CONFIG.MuaShop and goShopping) or done["shop" .. sea] then return false end
+        if plr.Data.Beli.Value < nextCost() + 4000000 then return false end
+        doing = "Đi mua đồ shop Sea " .. sea
+        if goShopping() then
+            done["shop" .. sea] = true
+            save()
+            note("Đã kiểm tra và xác nhận các món đủ điều kiện ở Shop Sea " .. sea)
+            return true
+        end
+        doing = "Shop còn món chưa mua được; sẽ thử lại sau"
+        return false
+    end})
+
+    local function buildSteps()
+        local list = {}
+        local function add(name, ok) table.insert(list, {name, ok == true}) end
+        local function pair(i)
+            local key = styles[i].names[1]
+            add("Mua " .. key, got(i))
+            add("Cày " .. key .. " 400", done[key])
+        end
+
+        -- Bảng đúng thứ tự 25 bước người chơi đưa ra.
+        add("Farm Level 1 → đủ 150K Beli", done.Beli150 or got(1))
+        pair(1) -- Dark Step
+        pair(2) -- Electric
+        pair(3) -- Water Kung Fu
+        add("Farm và sang Second Sea", sea >= 2)
+        pair(4) -- Dragon Breath
+        pair(5) -- Superhuman
+        pair(6) -- Death Step
+        pair(7) -- Sharkman Karate
+        add("Farm Level và sang Third Sea", sea >= 3)
+        pair(8) -- Electric Claw
+        pair(9) -- Dragon Talon
+        add("Mua Godhuman", got(10))
+        add("Farm Level MAX", plr.Data.Level.Value >= CONFIG.LevelMax)
+        add("Lấy Soul Guitar (cần hoàn thành thủ công)", owned("Soul Guitar") or owned("Skull Guitar"))
+        add("Lấy Cursed Dual Katana", owned("Cursed Dual Katana"))
+        return list
+    end
+
+    local function control() -- bật/tắt việc theo giai đoạn
+        F.Random = CONFIG.RandomTrai and plr.Data.Beli.Value > nextCost() + 1000000
+        local hasSoulGuitar = owned("Soul Guitar") or owned("Skull Guitar")
+        local stage = sea == 3 and done["Godhuman"] and plr.Data.Level.Value >= CONFIG.LevelMax
+            and hasSoulGuitar and not owned("Cursed Dual Katana")
+        F.Tushita = stage and not owned("Tushita")
+        local pending
+        if stage and owned("Yama") and owned("Tushita") then
+            pending = (not done.Yama and "Yama") or (not done.Tushita and "Tushita") or nil
+        end
+        F.CDK = stage and not pending
+        if pending then
+            _G.SelectWeapon = "Sword"
+            if not has(pending) then call("LoadItem", pending) end
+            local t = has(pending)
+            local m = t and t:FindFirstChild("Level")
+            if m and m.Value >= 350 then done[pending] = true save() end
+            return "Cày mastery " .. pending .. " " .. (m and m.Value or 0) .. "/350"
+        end
+    end
+
+    local gui = plr.PlayerGui:WaitForChild("LocHeHeUI")
+    for _, c in ipairs(gui:GetChildren()) do
+        if not CONFIG.HienMenu or c:IsA("Frame") then c.Visible = false end
+    end
+    local function make(class, parent, size, pos)
+        local o = Instance.new(class)
+        o.Size, o.Position, o.BorderSizePixel = size, pos, 0
+        o.Parent = parent
+        return o
+    end
+    local function label(parent, size, pos)
+        local o = make("TextLabel", parent, size, pos)
+        o.BackgroundTransparency, o.TextColor3, o.TextWrapped = 1, Color3.new(1, 1, 1), true
+        o.Font, o.TextSize = Enum.Font.GothamMedium, 13
+        o.TextXAlignment, o.TextYAlignment = Enum.TextXAlignment.Left, Enum.TextYAlignment.Top
+        return o
+    end
+    local panel = make("Frame", gui, UDim2.fromOffset(390, 360), UDim2.new(0.5, -195, 0, 4))
+    panel.BackgroundColor3, panel.BackgroundTransparency = Color3.fromRGB(10, 14, 30), 0.12
+    local info = label(panel, UDim2.new(1, -16, 0, 188), UDim2.fromOffset(8, 4))
+    info.Text = "Đang đợi nhân vật..."
+    local scroll = make("ScrollingFrame", panel, UDim2.new(1, -16, 1, -230), UDim2.fromOffset(8, 194))
+    scroll.BackgroundTransparency, scroll.ScrollBarThickness = 1, 4
+    scroll.CanvasSize, scroll.AutomaticCanvasSize = UDim2.new(), Enum.AutomaticSize.Y
+    local checklist = label(scroll, UDim2.new(1, -8, 0, 0), UDim2.new())
+    checklist.AutomaticSize = Enum.AutomaticSize.Y
+    local button = make("TextButton", panel, UDim2.new(1, -16, 0, 28), UDim2.new(0, 8, 1, -32))
+    button.BackgroundColor3, button.Font, button.TextSize = Color3.fromRGB(196, 160, 82), Enum.Font.GothamBold, 13
+    button.Text = "Đang khởi động..."
+
+    local on, ready, started = false, false, os.clock()
+    local function setKaitun(v)
+        on, ready = v, true
+        button.Text = v and "DỪNG KAITUN" or "CHẠY KAITUN"
+        for _, k in ipairs({"Level", "Route", "PMelee", "PDefense", "Store"}) do
+            if toggles[k] then toggles[k].SetValue(v) end
+        end
+        F.Shop = v
+        if not v then F.Going, F.Random, F.CDK, F.Tushita, F.Raid = false, false, false, false, false end
+    end
+    button.MouseButton1Click:Connect(function() if ready then setKaitun(not on) end end)
+
+    local function comma(v)
+        local n = tonumber(v) or 0
+        local str = tostring(math.floor(n))
+        local sign = str:sub(1, 1) == "-" and "-" or ""
+        if sign ~= "" then str = str:sub(2) end
+        return sign .. str:reverse():gsub("(%d%d%d)", "%1,"):reverse():gsub("^,", "")
+    end
+    local function readValue(root, names)
+        for _, name in ipairs(names) do
+            local obj = root and root:FindFirstChild(name)
+            if obj then
+                local ok, value = pcall(function() return obj.Value end)
+                if ok and value ~= nil then return value end
+            end
+        end
+        return nil
+    end
+    local function meleeInfo()
+        local backpack, character = plr:FindFirstChild("Backpack"), plr.Character
+        local found
+        -- Ưu tiên võ đang cầm, sau đó mới tìm trong túi.
+        local equipped = character and character:FindFirstChildOfClass("Tool")
+        if equipped and equipped.ToolTip == "Melee" then found = equipped end
+        if not found and character then
+            for _, tool in ipairs(character:GetChildren()) do
+                if tool:IsA("Tool") and tool.ToolTip == "Melee" then found = tool break end
+            end
+        end
+        if not found and backpack then
+            for _, tool in ipairs(backpack:GetChildren()) do
+                if tool:IsA("Tool") and tool.ToolTip == "Melee" then found = tool break end
+            end
+        end
+        if not found then return "Chưa có / chưa nhận diện" end
+        local mastery = readValue(found, {"Level", "Mastery"}) or 0
+        return found.Name .. " | Mastery " .. tostring(mastery)
+    end
+    local function equippedInfo()
+        local tool = plr.Character and plr.Character:FindFirstChildOfClass("Tool")
+        if not tool then return "Tay không" end
+        return tool.Name .. (tool.ToolTip and (" [" .. tool.ToolTip .. "]") or "")
+    end
+    local function nextObjective()
+        for i, item in ipairs(buildSteps()) do
+            if not item[2] then return tostring(i) .. ". " .. item[1] end
+        end
+        return "Đã hoàn thành toàn bộ lộ trình"
+    end
+
+    task.spawn(function()
+        while panel.Parent do
+            pcall(function()
+                local data = plr:FindFirstChild("Data")
+                local level = tonumber(readValue(data, {"Level"})) or 0
+                local beli = tonumber(readValue(data, {"Beli"})) or 0
+                local fragments = tonumber(readValue(data, {"Fragments"})) or 0
+                local points = readValue(data, {"Points", "StatPoints"})
+                if points == nil then
+                    local stats = data and data:FindFirstChild("Stats")
+                    points = readValue(stats, {"Points", "StatPoints"})
+                end
+                if points == nil then points = "?" end
+                if beli >= 150000 and not done.Beli150 then done.Beli150 = true save() end
+
+                local swordNote = on and control()
+                local steps, lines, count = buildSteps(), {}, 0
+                for i, item in ipairs(steps) do
+                    if item[2] then count += 1 end
+                    table.insert(lines, (item[2] and "☑ " or "☐ ") .. i .. ". " .. item[1])
+                end
+                checklist.Text = table.concat(lines, "\n")
+
+                local visible, questTitle = questVisible()
+                local now = not on and "Đã dừng" or swordNote or doing
+                    or (F.Going and "Đang đi mua / random trái")
+                    or (visible and questTitle ~= "" and "Cày quest: " .. questTitle)
+                    or "Đi nhận nhiệm vụ / tìm quái"
+                local character = plr.Character
+                local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+                local hpText = humanoid and (comma(humanoid.Health) .. "/" .. comma(humanoid.MaxHealth)) or "Đang hồi sinh"
+                local race = readValue(data, {"Race"}) or "?"
+                local t = math.floor(os.clock() - started)
+                info.Text = table.concat({
+                    ("LỘC KAITUN  %02d:%02d:%02d   Tiến độ %d/25"):format(t // 3600, t // 60 % 60, t % 60, count),
+                    "LEVEL " .. comma(level) .. "/" .. comma(CONFIG.LevelMax) .. "  |  SEA " .. tostring(sea),
+                    "BELI " .. comma(beli) .. "  |  FRAGMENTS (F) " .. comma(fragments),
+                    "ĐIỂM CHỈ SỐ CÒN: " .. tostring(points) .. "  |  TỘC: " .. tostring(race),
+                    "VÕ ĐANG CÓ: " .. meleeInfo(),
+                    "VŨ KHÍ ĐANG CẦM: " .. equippedInfo(),
+                    "HP: " .. hpText,
+                    "TRẠNG THÁI: " .. tostring(now),
+                    "BƯỚC TIẾP THEO: " .. nextObjective(),
+                    "CHI TIẾT: " .. tostring(routeText),
+                    _G.LocErr and ("LỖI GẦN NHẤT: " .. tostring(_G.LocErr):sub(1, 100)) or "LỖI: Không ghi nhận",
+                }, "\n")
+            end)
+            task.wait(1)
+        end
+    end)
+
+    -- ===== NHIỆM VỤ ẨN: Saber, Pole, Rengoku, Bartilo, tộc V2 =====
+    ;(function()
+        local function quest(...) return call("ProQuestProgress", ...) end
+        local function hold(name)
+            local t = has(name)
+            if t then plr.Character.Humanoid:EquipTool(t) end
+            return t
+        end
+        local function part(...)
+            local o = workspace:FindFirstChild("Map")
+            for _, name in ipairs({...}) do o = o and o:FindFirstChild(name) end
+            return o
+        end
+        local function go(o, up) return flyTo(o:GetPivot() + Vector3.new(0, up or 3, 0), true) end
+
+        local function saber()
+            if sea ~= 1 or plr.Data.Level.Value < 200 or owned("Saber") then return false end
+            local final, plates, burn = part("Jungle", "Final", "Part"), part("Jungle", "QuestPlates"), part("Desert", "Burn", "Part")
+            local door = plates and plates:FindFirstChild("Door")
+            if not (final and door and burn) then once("Không thấy đồ vật nhiệm vụ Saber (map có thể đã đổi)") return false end
+            if final.Transparency ~= 0 then return hunt({"Saber Expert"}, "Level") end
+            if door.Transparency == 0 then
+                if go(plates) then for i = 1, 5 do quest("Plate", i) task.wait(0.3) end end
+            elseif burn.Transparency == 0 then
+                if hold("Torch") then
+                    if go(burn) then task.wait(1) quest("DestroyTorch") end
+                else
+                    local torch = part("Jungle", "Torch")
+                    if flyTo(torch and torch:GetPivot() or CFrame.new(-1610, 12, 164), true) then quest("GetTorch") task.wait(1) end
+                end
+            else
+                local progress = quest("RichSon")
+                if has("Relic") then
+                    hold("Relic")
+                    if flyTo(CFrame.new(-1407, 30, 5), true) then quest("PlaceRelic") task.wait(1) end
+                elseif progress == 0 then
+                    return hunt({"Mob Leader"}, "Level")
+                elseif progress == 1 then
+                    quest("RichSon")
+                    task.wait(1)
+                else
+                    quest("GetCup")
+                    task.wait(0.5)
+                    local cup = hold("Cup")
+                    if cup then quest("FillCup", cup) task.wait(0.5) end
+                    quest("SickMan")
+                    task.wait(0.5)
+                end
+            end
+            return true
+        end
+
+        local function pole()
+            if sea ~= 1 or plr.Data.Level.Value < 450 or owned("Pole (1st Form)") then return false end
+            return hunt({"Thunder God"}, "Level")
+        end
+
+        local function rengoku()
+            if sea ~= 2 or plr.Data.Level.Value < 1350 or owned("Rengoku") then return false end
+            if hold("Hidden Key") then
+                flyTo(CFrame.new(6571, 299, -6968), true)
+                task.wait(1)
+                return true
+            end
+            return hunt({"Awakened Ice Admiral"}, "Level")
+        end
+
+        local function bartilo()
+            if sea ~= 2 or plr.Data.Level.Value < 850 then return false end
+            local progress = call("BartiloQuestProgress", "Bartilo")
+            if progress == 1 then return hunt({"Jeremy"}, "Level") end
+            if progress == 2 then once("Bartilo bước 3 (giẫm đúng thứ tự ở biệt thự) bạn tự làm") return false end
+            if progress ~= 0 then return false end
+            local visible, title = questVisible()
+            if not (visible and title:find("Swan Pirate", 1, true)) then
+                if visible then call("AbandonQuest") end
+                call("StartQuest", "BartiloQuest", 1)
+                task.wait(1)
+            end
+            return hunt({"Swan Pirate"}, "Level", true)
+        end
+
+        local function raceV2()
+            if sea ~= 2 or plr.Data.Level.Value < 850 or plr.Data.Beli.Value < 500000 then return false end
+            local state = call("Alchemist", "1")
+            if state == -2 then return false end
+            if state == 0 then call("Alchemist", "2") task.wait(1) end
+            for i = 1, 2 do
+                local flower = workspace:FindFirstChild("Flower" .. i)
+                if not has("Flower " .. i) and flower and flower.Transparency ~= 1 then
+                    if go(flower, 0) then task.wait(1) end
+                    return true
+                end
+            end
+            if not has("Flower 3") then return hunt({"Swan Pirate"}, "Level", true) end
+            if has("Flower 1") and has("Flower 2") then call("Alchemist", "3") task.wait(1) return true end
+            return false -- hoa 1 hoặc 2 chỉ mọc theo ngày/đêm, đi farm trong lúc chờ
+        end
+
+        local list = {{"Saber", saber}, {"Pole", pole}, {"Bartilo", bartilo}, {"Tộc V2", raceV2}, {"Rengoku", rengoku}}
+        local pause, since = {}, {}
+        local hiddenJob = {"Level", function()
+            if not CONFIG.NhiemVuAn then return false end
+            for _, q in ipairs(list) do
+                local name = q[1]
+                if os.clock() >= (pause[name] or 0) then
+                    local ok, busy = pcall(q[2])
+                    if not ok then
+                        pause[name] = os.clock() + 600
+                        warn(name .. ": " .. tostring(busy))
+                        note("Nhiệm vụ " .. name .. " lỗi, quay lại farm")
+                    elseif busy ~= false then
+                        since[name] = since[name] or os.clock()
+                        if os.clock() - since[name] > 300 then -- làm quá 5 phút chưa xong thì nghỉ
+                            pause[name], since[name] = os.clock() + 900, nil
+                            note("Nhiệm vụ " .. name .. " chưa xong, 15 phút nữa thử lại")
+                        else
+                            doing = "Nhiệm vụ ẩn: " .. name
+                            return true
+                        end
+                    else
+                        since[name] = nil
+                        pause[name] = os.clock() + 30
+                    end
+                end
+            end
+            return false
+        end}
+        -- Đặt nhiệm vụ ẩn sau Farm Level để không chiếm quyền điều khiển
+        -- và kéo nhân vật lệch khỏi NPC farm cấp độ.
+        local levelIndex = #jobs
+        for i, job in ipairs(jobs) do
+            if job[1] == "Level" then levelIndex = i break end
+        end
+        table.insert(jobs, levelIndex + 1, hiddenJob)
+    end)()
+
+    -- ===== CÀI ĐẶT + KÉO BẢNG (hàm riêng để không vượt giới hạn biến của Lua) =====
+    ;(function()
+        local UIS, Lighting = game:GetService("UserInputService"), game:GetService("Lighting")
+        local CFG = "lochub_caidat_" .. plr.UserId .. ".json"
+        local set = {TocDoBay = CONFIG.TocDoBay, GioRandom = CONFIG.GioRandom, RandomTrai = CONFIG.RandomTrai,
+            MuaShop = CONFIG.MuaShop, NhiemVuAn = true, AnMap = false, FixLag = false, LanRandom = 0, X = false, Y = false}
+        pcall(function() for k, v in pairs(Http:JSONDecode(readfile(CFG))) do set[k] = v end end)
+        local function keep() pcall(function() writefile(CFG, Http:JSONEncode(set)) end) end
+        local function wait_roll()
+            nextRoll.Random = os.clock() + math.max(0, set.LanRandom + set.GioRandom * 3600 - os.time())
+        end
+        local function apply()
+            CONFIG.TocDoBay, CONFIG.GioRandom = set.TocDoBay, set.GioRandom
+            CONFIG.RandomTrai, CONFIG.MuaShop = set.RandomTrai, set.MuaShop
+            CONFIG.NhiemVuAn = set.NhiemVuAn
+            _G.FlySpeed = set.TocDoBay
+        end
+        _G.LocOnRoll = function() set.LanRandom = os.time() keep() end
+        apply()
+        wait_roll()
+
+        -- fix lag: giảm đồ hoạ, tắt hiệu ứng của cảnh vật (không đụng hiệu ứng đánh của bạn)
+        local saved, lagOn, hooked = {}, false, false
+        local oldQuality = nil
+        local function change(o, prop, value)
+            pcall(function()
+                if saved[o] == nil then saved[o] = {} end
+                if saved[o][prop] == nil then saved[o][prop] = o[prop] end
+                o[prop] = value
+            end)
+        end
+        local function calm(o)
+            if plr.Character and o:IsDescendantOf(plr.Character) then return end
+            if o:IsA("ParticleEmitter") or o:IsA("Trail") or o:IsA("Beam") or o:IsA("Smoke")
+                or o:IsA("Fire") or o:IsA("Sparkles") or o:IsA("PostEffect")
+                or o:IsA("PointLight") or o:IsA("SpotLight") or o:IsA("SurfaceLight") then
+                change(o, "Enabled", false)
+            elseif o:IsA("BasePart") then
+                change(o, "CastShadow", false)
+            end
+        end
+        local function lag(v)
+            lagOn = v
+            if v then
+                change(Lighting, "GlobalShadows", false)
+                local terrain = workspace:FindFirstChildOfClass("Terrain")
+                if terrain then
+                    change(terrain, "WaterWaveSize", 0)
+                    change(terrain, "WaterReflectance", 0)
+                end
+                pcall(function()
+                    if oldQuality == nil then oldQuality = settings().Rendering.QualityLevel end
+                    settings().Rendering.QualityLevel = Enum.QualityLevel.Level01
+                end)
+                for _, o in ipairs(Lighting:GetChildren()) do calm(o) end
+                if not hooked then
+                    hooked = true
+                    workspace.DescendantAdded:Connect(function(o) if lagOn then calm(o) end end)
+                end
+                for i, o in ipairs(workspace:GetDescendants()) do
+                    if not lagOn then return end
+                    calm(o)
+                    if i % 1500 == 0 then task.wait() end
+                end
+            else
+                for o, props in pairs(saved) do
+                    for prop, old in pairs(props) do pcall(function() o[prop] = old end) end
+                end
+                saved = {}
+                pcall(function()
+                    if oldQuality ~= nil then settings().Rendering.QualityLevel = oldQuality end
+                    oldQuality = nil
+                end)
+            end
+        end
+        local function hideMap(v) if toggles.Map then toggles.Map.SetValue(v) end end
+
+        -- kéo bảng bằng ngón tay ở phần chữ phía trên
+        if set.X then panel.Position = UDim2.fromOffset(set.X, set.Y) end
+        local drag, from, start
+        panel.Active, info.Active = true, true
+        local function begin(i)
+            if i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1 then
+                drag, start = i, i.Position
+                from = panel.AbsolutePosition - gui.AbsolutePosition
+            end
+        end
+        panel.InputBegan:Connect(begin)
+        info.InputBegan:Connect(begin)
+        UIS.InputChanged:Connect(function(i)
+            if drag and (i == drag or i.UserInputType == Enum.UserInputType.MouseMovement) then
+                local d, view = i.Position - start, gui.AbsoluteSize
+                local x = math.clamp(from.X + d.X, 60 - panel.AbsoluteSize.X, view.X - 60)
+                local y = math.clamp(from.Y + d.Y, 0, view.Y - 40)
+                panel.Position = UDim2.fromOffset(x, y)
+                set.X, set.Y = x, y
+            end
+        end)
+        UIS.InputEnded:Connect(function(i)
+            if drag and (i == drag or i.UserInputType == Enum.UserInputType.MouseButton1) then drag = nil keep() end
+        end)
+
+        -- màn cài đặt
+        button.Size = UDim2.new(0.5, -12, 0, 28)
+        local gear = make("TextButton", panel, UDim2.new(0.5, -12, 0, 28), UDim2.new(0.5, 4, 1, -32))
+        gear.BackgroundColor3, gear.TextColor3 = Color3.fromRGB(40, 46, 70), Color3.new(1, 1, 1)
+        gear.Font, gear.TextSize, gear.Text = Enum.Font.GothamBold, 13, "CÀI ĐẶT"
+        local page = make("ScrollingFrame", panel, UDim2.new(1, -16, 1, -40), UDim2.fromOffset(8, 4))
+        page.BackgroundColor3, page.ZIndex, page.Visible = Color3.fromRGB(10, 14, 30), 5, false
+        page.CanvasSize, page.AutomaticCanvasSize, page.ScrollBarThickness = UDim2.new(), Enum.AutomaticSize.Y, 4
+        Instance.new("UIListLayout", page).Padding = UDim.new(0, 4)
+        gear.MouseButton1Click:Connect(function()
+            page.Visible = not page.Visible
+            info.Visible, scroll.Visible = not page.Visible, not page.Visible
+            gear.Text = page.Visible and "QUAY LẠI" or "CÀI ĐẶT"
+        end)
+        local function tap(parent, size, pos, str, fn)
+            local b = make("TextButton", parent, size, pos)
+            b.BackgroundColor3, b.TextColor3 = Color3.fromRGB(40, 46, 70), Color3.new(1, 1, 1)
+            b.Font, b.TextSize, b.Text, b.ZIndex = Enum.Font.GothamBold, 13, str, 6
+            b.MouseButton1Click:Connect(function() fn(b) end)
+            return b
+        end
+        local function switch(name, key, fn)
+            local function show() return name .. ": " .. (set[key] and "BẬT" or "TẮT") end
+            tap(page, UDim2.new(1, -8, 0, 32), UDim2.new(), show(), function(b)
+                set[key] = not set[key]
+                b.Text = show()
+                apply()
+                keep()
+                if fn then task.spawn(fn, set[key]) end
+            end)
+        end
+        local function number(name, key, step, low, high, unit, fn)
+            local row = make("Frame", page, UDim2.new(1, -8, 0, 32), UDim2.new())
+            row.BackgroundTransparency, row.ZIndex = 1, 6
+            local text = label(row, UDim2.new(1, -96, 1, 0), UDim2.fromOffset(4, 0))
+            text.ZIndex, text.TextYAlignment = 6, Enum.TextYAlignment.Center
+            local function show() text.Text = name .. ": " .. set[key] .. unit end
+            local function move(d)
+                set[key] = math.clamp(set[key] + d, low, high)
+                show()
+                apply()
+                keep()
+                if fn then fn() end
+            end
+            tap(row, UDim2.fromOffset(42, 30), UDim2.new(1, -90, 0, 1), "-", function() move(-step) end)
+            tap(row, UDim2.fromOffset(42, 30), UDim2.new(1, -44, 0, 1), "+", function() move(step) end)
+            show()
+        end
+        switch("Ẩn map", "AnMap", hideMap)
+        switch("Fix lag", "FixLag", lag)
+        number("Tốc độ bay", "TocDoBay", 10, 30, 350, "")
+        switch("Random trái", "RandomTrai", function(v) if not v then F.Random = false end end)
+        number("Random mỗi", "GioRandom", 1, 1, 24, " giờ", wait_roll)
+        switch("Mua đồ shop", "MuaShop")
+        switch("Nhiệm vụ ẩn", "NhiemVuAn")
+
+        task.spawn(function()
+            task.wait(3) -- đợi menu tạo xong
+            apply()
+            if set.AnMap then hideMap(true) end
+            if set.FixLag then lag(true) end
+        end)
+    end)()
+
+    task.spawn(function()
+        pcall(function() if not plr.Team then call("SetTeam", "Pirates") end end)
+        repeat task.wait(1) until hrp() and plr:FindFirstChild("Data") -- đợi nhân vật xuất hiện
+        _G.SelectWeapon, _G.FlySpeed = "Melee", CONFIG.TocDoBay -- theo cài đặt đã lưu
+        setKaitun(true)
+    end)
+end
